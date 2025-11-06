@@ -15,6 +15,9 @@ Before running this script:
 from qiskit import QuantumCircuit
 from qiskit.transpiler.preset_passmanagers import generate_preset_pass_manager
 from qiskit_ibm_runtime import QiskitRuntimeService, SamplerV2 as Sampler
+from qiskit.quantum_info import SparsePauliOp
+from qiskit_ibm_runtime import Estimator
+from matplotlib import pyplot as plt
 
 
 def create_bell_state_circuit():
@@ -36,9 +39,6 @@ def create_bell_state_circuit():
     # Apply CNOT gate (controlled-NOT) with qubit 0 as control and qubit 1 as target
     qc.cx(0, 1)
     
-    # Measure both qubits
-    qc.measure([0, 1], [0, 1])
-    
     return qc
 
 
@@ -57,21 +57,39 @@ def run_on_simulator(circuit):
     # Use the local simulator backend
     from qiskit_ibm_runtime.fake_provider import FakeManilaV2
     backend = FakeManilaV2()
+    estimator = Estimator(backend)
     
     # Transpile the circuit for the backend
     pm = generate_preset_pass_manager(backend=backend, optimization_level=1)
     isa_circuit = pm.run(circuit)
-    
-    # Run the circuit using Sampler
-    sampler = Sampler(backend)
-    job = sampler.run([isa_circuit], shots=1000)
+
+    observables_labels = ["IZ", "IX", "ZI", "XI", "ZZ", "XX"]
+    observables = [SparsePauliOp(label) for label in observables_labels]
+    mapped_observables = [
+        observable.apply_layout(isa_circuit.layout) for observable in observables
+    ]
+
+    # Run the circuit using Estimator
+    job = estimator.run([(isa_circuit, mapped_observables)])
     result = job.result()
+
+    values = result[0].data.evs
+    print("values:", values)
+
+    errors = result[0].data.stds
+    print("errors:", errors)
+
+    # plotting graph
+    plt.plot(observables_labels, values, "-o")
+    plt.xlabel("Observables")
+    plt.ylabel("Values")
+    plt.show()
+
+    # # Get the counts from the first (and only) pub result
+    # counts = result[0].data.c.get_counts()
     
-    # Get the counts from the first (and only) pub result
-    counts = result[0].data.meas.get_counts()
-    
-    print(f"Results: {counts}")
-    return counts
+    # print(f"Results: {counts}")
+    # return counts
 
 
 def run_on_ibm_quantum(circuit, backend_name=None):
@@ -114,7 +132,7 @@ def run_on_ibm_quantum(circuit, backend_name=None):
     print("Waiting for job to complete...")
     
     result = job.result()
-    
+
     # Get the counts from the first (and only) pub result
     counts = result[0].data.meas.get_counts()
     
@@ -134,6 +152,7 @@ def main():
     # Print the circuit
     print("\nQuantum Circuit:")
     print(circuit)
+    circuit.draw('mpl').show()
     
     # Run on simulator
     print("\n" + "=" * 60)
