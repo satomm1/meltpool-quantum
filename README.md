@@ -79,10 +79,9 @@ After running the basic example, you can:
 ## Resources
 
 - [Qiskit Documentation](https://qiskit.org/documentation/)
-- [IBM Quantum Experience](https://quantum.ibm.com/)
-- [Qiskit Textbook](https://qiskit.org/textbook/)
+- [IBM Quantum](https://quantum.ibm.com/)
 - [IBM Quantum Learning](https://learning.quantum.ibm.com/)
 
 ## License
 
-See the LICENSE file for details.
+[MIT License](LICENSE)
