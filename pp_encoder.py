@@ -1,6 +1,7 @@
 import numpy as np
 from qiskit.circuit import QuantumCircuit, Parameter, ParameterVector
-
+from qiskit.quantum_info import SparsePauliOp
+from qiskit_aer.primitives import EstimatorV2 as Estimator
 
 class PPEncoder:
 
@@ -18,6 +19,14 @@ class PPEncoder:
         # Initialize the circuit
         self.num_qubits = num_qubits
         self.circuit = QuantumCircuit(num_qubits)
+
+        # Initialize the simulator using Aer's Estimator V2
+        run_options = {}
+        backend_options = {"method": "matrix_product_state"}
+        self.estimator = Estimator(options={
+            "run_options": run_options, 
+            "backend_options": backend_options
+            })
 
         # Establish the parameters
         self.parameters = ParameterVector("pp", length=num_pps)
@@ -47,6 +56,33 @@ class PPEncoder:
         """
         pass
 
+    def assign_pps(self, pp_values: list):
+        pass
+
+    def run_circuit(self):
+        observables = self.get_observables()
+        result = self.estimator.run([(self.circuit, observables, [])]).result()
+        print(result[0].data.evs)
+
+    def get_observables(self):
+        """
+        Generate the list of observables (Pauli operators) for each qubit.
+        
+        Args:
+            None
+        Returns:
+            List of SparsePauliOp observables for each qubit (list)
+        """
+        observables = []
+        for qubit in range(self.num_qubits):
+            # Compute the local Pauli X/Y/Z for each qubit
+            obs_x = SparsePauliOp.from_sparse_list([("X", [qubit], 1)], num_qubits=self.num_qubits)
+            obs_y = SparsePauliOp.from_sparse_list([("Y", [qubit], 1)], num_qubits=self.num_qubits)
+            obs_z = SparsePauliOp.from_sparse_list([("Z", [qubit], 1)], num_qubits=self.num_qubits)
+            observables.extend([obs_x, obs_y, obs_z])
+
+        return observables
+
     def display_circuit(self):
         """
         Display the quantum circuit.
@@ -60,4 +96,6 @@ class PPEncoder:
         self.circuit.draw('mpl').show()
 
 if __name__ == "__main__":
-    PPEncoder(num_qubits=4, num_pps=5).display_circuit()
+    encoder = PPEncoder(num_qubits=32, num_pps=6)
+    encoder.display_circuit()
+    result = encoder.run_circuit()
