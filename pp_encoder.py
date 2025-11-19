@@ -5,7 +5,7 @@ from qiskit_aer.primitives import EstimatorV2 as Estimator
 
 class PPEncoder:
 
-    def __init__(self, num_qubits: int, num_pps: int, alpha: float = 1.0, seed: int = 42):
+    def __init__(self, num_qubits: int, num_pps: int, alpha: float = 1.0, seed: int = 42, num_blocks: int = 1):
         """
         Initialize the PPEncoder with a quantum circuit and parameters.
         Starts the circuit in a (fixed) random fiducial state.
@@ -15,6 +15,7 @@ class PPEncoder:
             num_pps: Number of process parameters to encode (int)
         """
         np.random.seed(seed)
+        self.num_blocks = num_blocks
 
         # Assert that the number of pp is a multiple of num_qubits-1
         assert num_pps % (num_qubits - 1) == 0, "Number of process parameters must be a multiple of num_qubits - 1"
@@ -63,26 +64,29 @@ class PPEncoder:
         """
         param_index = 0
 
-        while param_index < len(self.parameters):
-            # Iterate through the number of process parameters, only even indices first
-            for i in range(0, self.num_qubits, 2):
-                if i+1 >= self.num_qubits:
-                    break
-                param = self.parameters[param_index]
-                self.circuit.rzz(self.alpha_param*param, i, i+1)
-                self.circuit.ryy(self.alpha_param*param, i, i+1)
-                self.circuit.rxx(self.alpha_param*param, i, i+1)
-                param_index += 1
+        for _ in range(self.num_blocks):
+            while param_index < len(self.parameters):
+                # Iterate through the number of process parameters, only even indices first
+                for i in range(0, self.num_qubits, 2):
+                    if i+1 >= self.num_qubits:
+                        break
+                    param = self.parameters[param_index]
+                    self.circuit.rzz(self.alpha_param*param, i, i+1)
+                    self.circuit.ryy(self.alpha_param*param, i, i+1)
+                    self.circuit.rxx(self.alpha_param*param, i, i+1)
+                    param_index += 1
 
-            # Now iterate through odd indices
-            for i in range(1, self.num_qubits, 2):
-                if i+1 >= self.num_qubits:
-                    break
-                param = self.parameters[param_index]
-                self.circuit.rzz(self.alpha_param*param, i, i+1)
-                self.circuit.ryy(self.alpha_param*param, i, i+1)
-                self.circuit.rxx(self.alpha_param*param, i, i+1)
-                param_index += 1
+                # Now iterate through odd indices
+                for i in range(1, self.num_qubits, 2):
+                    if i+1 >= self.num_qubits:
+                        break
+                    param = self.parameters[param_index]
+                    self.circuit.rzz(self.alpha_param*param, i, i+1)
+                    self.circuit.ryy(self.alpha_param*param, i, i+1)
+                    self.circuit.rxx(self.alpha_param*param, i, i+1)
+                    param_index += 1
+
+            param_index = 0  # Reset for next block
 
     def assign_pps(self, pp_values: list = None):
         if pp_values is not None:
@@ -138,7 +142,7 @@ class PPEncoder:
             self.circuit.draw('mpl').show()
 
 if __name__ == "__main__":
-    encoder = PPEncoder(num_qubits=32, num_pps=62)
+    encoder = PPEncoder(num_qubits=32, num_pps=62, num_blocks=2)
     encoder.add_parameterized_rotations()
     encoder.display_circuit()
     encoder.assign_pps()
