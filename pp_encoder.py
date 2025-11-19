@@ -13,6 +13,11 @@ class PPEncoder:
         Args:
             num_qubits: Number of qubits in the circuit (int)
             num_pps: Number of process parameters to encode (int)
+            alpha: Scaling factor for angle rotations (float)
+            seed: Random seed for reproducibility (int)
+            num_blocks: Number of times to repeat the full parameterized rotation sequence (int)
+        Returns:
+            None
         """
         np.random.seed(seed)
         self.num_blocks = num_blocks
@@ -59,6 +64,13 @@ class PPEncoder:
     def add_parameterized_rotations(self):
         """
         Add parameterized rotations to the quantum circuit to encode process parameters.
+        Adds RZZ, RYY, and RXX gates between pairs of qubits for each process parameter.
+        First applies gates to even-indexed qubit pairs, then to odd-indexed pairs,
+        repeating until all process parameters are used. If multiple blocks are specified,
+        the entire sequence is repeated for the specified number of blocks.
+
+        Args:
+            None
         Returns:
             None
         """
@@ -89,27 +101,47 @@ class PPEncoder:
             param_index = 0  # Reset for next block
 
     def assign_pps(self, pp_values: list = None):
+        """
+        Assign the pp_values to the circuit parameters. If no values are provided,
+        assign random values between 0 and 1.
+
+        Args:
+            pp_values: List of process parameter values to assign (list)
+        Returns:
+            None
+        """
         if pp_values is not None:
             if len(pp_values) != len(self.parameters):
-                pass
+                exception_msg = f"Length of pp_values ({len(pp_values)}) does not match number of parameters ({len(self.parameters)})"
+                raise ValueError(exception_msg)
         else:
             # Assign random values between 0 and 1 to each process parameter
             pp_values = np.random.uniform(0, 1, len(self.parameters))
-            param_dict = {self.parameters[i]: pp_values[i] for i in range(len(self.parameters))}
-            param_dict[self.alpha_param] = self.alpha
-            self.bc = self.circuit.assign_parameters(param_dict)
+        param_dict = {self.parameters[i]: pp_values[i] for i in range(len(self.parameters))}
+        param_dict[self.alpha_param] = self.alpha
+        self.bc = self.circuit.assign_parameters(param_dict)
 
     def run_circuit(self):
+        """
+        Run the quantum circuit with the assigned process parameters and return the expectation values
+        for the observables. 
+
+        Args:
+            None
+        Returns:
+            Expectation values for each observable (list)
+        """
         if self.bc is None:
             self.assign_pps()  # Assign random values if none assigned yet
 
         observables = self.get_observables()
         result = self.estimator.run([(self.bc, observables, [])]).result()
-        print(result[0].data.evs)
+        return result[0].data.evs
 
     def get_observables(self):
         """
-        Generate the list of observables (Pauli operators) for each qubit.
+        Generate the list of observables (Pauli operators) for each qubit. The order of observables is:
+        X, Y, Z for qubit 0, then X, Y, Z for qubit 1, ...
         
         Args:
             None
@@ -128,7 +160,8 @@ class PPEncoder:
 
     def display_circuit(self):
         """
-        Display the quantum circuit.
+        Display the quantum circuit. If the circuit has been bound with parameters, display that version, 
+        otherwise display the circuit with parameterized gates.
 
         Args:
             None
@@ -142,9 +175,11 @@ class PPEncoder:
             self.circuit.draw('mpl').show()
 
 if __name__ == "__main__":
-    encoder = PPEncoder(num_qubits=32, num_pps=62, num_blocks=2)
+    encoder = PPEncoder(num_qubits=32, num_pps=62, num_blocks=1)
     encoder.add_parameterized_rotations()
     encoder.display_circuit()
     encoder.assign_pps()
     # encoder.display_circuit()
     result = encoder.run_circuit()
+
+    print(result)
