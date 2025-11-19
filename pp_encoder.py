@@ -5,7 +5,7 @@ from qiskit_aer.primitives import EstimatorV2 as Estimator
 
 class PPEncoder:
 
-    def __init__(self, num_qubits: int, num_pps: int):
+    def __init__(self, num_qubits: int, num_pps: int, alpha: float = 1.0, seed: int = 42):
         """
         Initialize the PPEncoder with a quantum circuit and parameters.
         Starts the circuit in a (fixed) random fiducial state.
@@ -14,11 +14,18 @@ class PPEncoder:
             num_qubits: Number of qubits in the circuit (int)
             num_pps: Number of process parameters to encode (int)
         """
-        np.random.seed(42)
+        np.random.seed(seed)
+
+        # Assert that the number of pp is a multiple of num_qubits-1
+        assert num_pps % (num_qubits - 1) == 0, "Number of process parameters must be a multiple of num_qubits - 1"
 
         # Initialize the circuit
         self.num_qubits = num_qubits
         self.circuit = QuantumCircuit(num_qubits)
+        self.bc = None  # Placeholder for the bound circuit
+
+        self.alpha = alpha
+        self.alpha_param = Parameter("α")  # Scaling factor for angle rotations
 
         # Initialize the simulator using Aer's Estimator V2
         run_options = {}
@@ -54,14 +61,46 @@ class PPEncoder:
         Returns:
             None
         """
-        pass
+        param_index = 0
 
-    def assign_pps(self, pp_values: list):
-        pass
+        while param_index < len(self.parameters):
+            # Iterate through the number of process parameters, only even indices first
+            for i in range(0, self.num_qubits, 2):
+                if i+1 >= self.num_qubits:
+                    break
+                param = self.parameters[param_index]
+                self.circuit.rzz(self.alpha_param*param, i, i+1)
+                self.circuit.ryy(self.alpha_param*param, i, i+1)
+                self.circuit.rxx(self.alpha_param*param, i, i+1)
+                param_index += 1
+
+            # Now iterate through odd indices
+            for i in range(1, self.num_qubits, 2):
+                if i+1 >= self.num_qubits:
+                    break
+                param = self.parameters[param_index]
+                self.circuit.rzz(self.alpha_param*param, i, i+1)
+                self.circuit.ryy(self.alpha_param*param, i, i+1)
+                self.circuit.rxx(self.alpha_param*param, i, i+1)
+                param_index += 1
+
+    def assign_pps(self, pp_values: list = None):
+        if pp_values is not None:
+            if len(pp_values) != len(self.parameters):
+                pass
+        else:
+            # Assign random values between 0 and 1 to each process parameter
+            pp_values = np.random.uniform(0, 1, len(self.parameters))
+            param_dict = {self.parameters[i]: pp_values[i] for i in range(len(self.parameters))}
+            param_dict[self.alpha_param] = self.alpha
+            self.bc = self.circuit.assign_parameters(param_dict)
 
     def run_circuit(self):
+        if self.bc is None:
+            self.assign_pps()  # Assign random values if none assigned yet
+
         observables = self.get_observables()
-        result = self.estimator.run([(self.circuit, observables, [])]).result()
+        result = self.estimator.run([(self.bc, observables, [])]).result()
         print(result[0].data.evs)
 
     def get_observables(self):
@@ -93,9 +132,15 @@ class PPEncoder:
         Returns:
             None
         """
-        self.circuit.draw('mpl').show()
+        if self.bc is not None:
+            self.bc.draw('mpl').show()
+        else:
+            self.circuit.draw('mpl').show()
 
 if __name__ == "__main__":
-    encoder = PPEncoder(num_qubits=32, num_pps=6)
+    encoder = PPEncoder(num_qubits=32, num_pps=62)
+    encoder.add_parameterized_rotations()
     encoder.display_circuit()
+    encoder.assign_pps()
+    # encoder.display_circuit()
     result = encoder.run_circuit()
