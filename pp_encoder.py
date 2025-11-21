@@ -3,6 +3,13 @@ from qiskit.circuit import QuantumCircuit, Parameter, ParameterVector
 from qiskit.quantum_info import SparsePauliOp
 from qiskit_aer.primitives import EstimatorV2 as Estimator
 
+import pandas as pd
+import os
+import tqdm
+
+PP_NAMES = ['P', 'VX', 'VY', 'V', 'ED']
+NUM_LAG = 10
+
 class PPEncoder:
 
     def __init__(self, num_qubits: int, num_pps: int, alpha: float = 1.0, seed: int = 42, num_blocks: int = 1):
@@ -174,12 +181,56 @@ class PPEncoder:
         else:
             self.circuit.draw('mpl').show()
 
-if __name__ == "__main__":
-    encoder = PPEncoder(num_qubits=32, num_pps=62, num_blocks=1)
-    encoder.add_parameterized_rotations()
-    encoder.display_circuit()
-    encoder.assign_pps()
-    # encoder.display_circuit()
-    result = encoder.run_circuit()
+    def encode_pps(self):
+        """
+        Encode the given process parameter values into the quantum circuit and run it to get expectation values.
 
-    print(result)
+        Args:
+            pp_values: List of process parameter values to encode (list)
+        Returns:
+            None
+        """
+        # Get the list of normalized process parameter files
+        pp_files = [f for f in os.listdir('./process_parameters/normalized_processed_pp_files') if f.endswith('.csv')]
+
+        all_pp_names = []
+        for name in PP_NAMES:
+            all_pp_names.append(name)
+            for lag in range(NUM_LAG):
+                all_pp_names.append(f"{name}_prev_{lag+1}")
+
+        for file in pp_files:
+            # Load the process parameter data from the CSV file
+            pp_data = pd.read_csv(os.path.join('./process_parameters/normalized_processed_pp_files', file))
+
+            pp_encoded_results = []
+
+            # Iterate through each row in the data and encode it
+            # for index, row in pp_data.iterrows():
+            for index, row in tqdm.tqdm(pp_data.iterrows(), total=pp_data.shape[0], desc=f"Encoding {file}"):
+                pp_values = [row[pp_name] for pp_name in all_pp_names]
+                self.assign_pps(pp_values)
+                result = self.run_circuit()
+                pp_encoded_results.append(result)
+
+            # Save the encoded results to a new CSV file
+            encoded_df = pd.DataFrame(pp_encoded_results)
+            output_file = os.path.join('./process_parameters/encoded_pp_files', file)
+            encoded_df.to_csv(output_file, index=False)
+
+            print("Processed and encoded file:", file)
+            return
+
+if __name__ == "__main__":
+    num_pps = len(PP_NAMES) * (NUM_LAG + 1)  # Total number of process parameters to encode
+    encoder = PPEncoder(num_qubits=56, num_pps=num_pps, num_blocks=1)
+    encoder.add_parameterized_rotations()
+
+    # Example usage with no data
+    # encoder.display_circuit()
+    # encoder.assign_pps()
+    # result = encoder.run_circuit()
+
+    # Example usage with data from CSV files
+    encoder.encode_pps()
+
