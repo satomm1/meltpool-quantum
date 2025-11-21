@@ -200,6 +200,11 @@ class PPEncoder:
                 all_pp_names.append(f"{name}_prev_{lag+1}")
 
         for file in pp_files:
+            output_file = os.path.join('./process_parameters/encoded_pp_files', file)
+            if os.path.exists(output_file):
+                print("Encoded file already exists, skipping:", file)
+                continue
+
             # Load the process parameter data from the CSV file
             pp_data = pd.read_csv(os.path.join('./process_parameters/normalized_processed_pp_files', file))
 
@@ -215,7 +220,6 @@ class PPEncoder:
 
             # Save the encoded results to a new CSV file
             encoded_df = pd.DataFrame(pp_encoded_results)
-            output_file = os.path.join('./process_parameters/encoded_pp_files', file)
             encoded_df.to_csv(output_file, index=False)
 
             print("Processed and encoded file:", file)
