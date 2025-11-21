@@ -223,7 +223,7 @@ class PPEncoder:
             encoded_df.to_csv(output_file, index=False)
 
             print("Processed and encoded file:", file)
-            return
+
 
 if __name__ == "__main__":
     num_pps = len(PP_NAMES) * (NUM_LAG + 1)  # Total number of process parameters to encode
