@@ -1,8 +1,6 @@
 import numpy as np
 import pandas as pd
 import pickle
-import matplotlib.pyplot as plt
-
 import os
 
 dt = 0.00001  # Time step between each point in seconds, i.e., 10 microseconds
