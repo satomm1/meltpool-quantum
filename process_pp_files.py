@@ -70,12 +70,73 @@ class PP_Processor:
             pickle.dump(max_vals, f)
         with open('./process_parameters/min_values.pkl', 'wb') as f:
             pickle.dump(min_vals, f)
+    
+    def compute_mean_std_pp_values(self, parameters=['P', 'V', 'ED']):
+        """
+        Computes the mean and standard deviation of the process parameters across all files
+        so that the computed process parameters can be normalized across all files.
+
+        # Saves the mean/std values as a .pkl file
+
+        Returns:
+            None
+
+        """
+        mean_vals = {}
+        std_vals = {}
+
+        file_counts = {}
+        for file_name in self.pp_files:
+            processed_data = self.process_pp_file(file_name)
+            file_counts[file_name] = len(processed_data)
+
+            for pp in parameters:
+                if pp not in mean_vals:
+                    mean_vals[pp] = {}
+                if pp not in std_vals:
+                    std_vals[pp] = {}
+
+                mean_val = processed_data[pp].mean()
+                std_val = processed_data[pp].std()
+                mean_vals[pp][file_name] = mean_val
+                std_vals[pp][file_name] = std_val
+                
+            # Separately check VX/VY together
+            
+            if 'VXVY' not in mean_vals:
+                mean_vals['VXVY'] = {}
+            mean_vals['VXVY'][file_name] = processed_data[['VX', 'VY']].stack().mean()
+
+            if 'VXVY' not in std_vals:
+                std_vals['VXVY'] = {}
+            std_vals['VXVY'][file_name] = processed_data[['VX', 'VY']].stack().std()
+
+        # Now process to get overall mean and std
+        for pp in parameters + ['VXVY']:
+            total_count = sum(file_counts[file_name] for file_name in self.pp_files)
+            overall_mean = sum(mean_vals[pp][file_name] * file_counts[file_name] for file_name in self.pp_files) / total_count
+            overall_std = np.sqrt(sum((std_vals[pp][file_name]**2 + (mean_vals[pp][file_name] - overall_mean)**2) * file_counts[file_name] for file_name in self.pp_files) / total_count)
+
+            mean_vals[pp] = overall_mean
+            std_vals[pp] = overall_std
+        
+        # Now save the dictionary to be used later
+        with open('./process_parameters/mean_values.pkl', 'wb') as f:
+            pickle.dump(mean_vals, f)
+        with open('./process_parameters/std_values.pkl', 'wb') as f:
+            pickle.dump(std_vals, f)
 
     def load_max_min_values(self):
         with open('./process_parameters/max_values.pkl', 'rb') as f:
             self.max_vals = pickle.load(f)
         with open('./process_parameters/min_values.pkl', 'rb') as f:
             self.min_vals = pickle.load(f)
+
+    def load_mean_std_values(self):
+        with open('./process_parameters/mean_values.pkl', 'rb') as f:
+            self.mean_vals = pickle.load(f)
+        with open('./process_parameters/std_values.pkl', 'rb') as f:
+            self.std_vals = pickle.load(f)
 
     def process_pp_file(self, file_name: str):
         """
@@ -118,24 +179,37 @@ class PP_Processor:
         Returns:
             pd.DataFrame: Normalized data
         """
-        # FIXME Handle other process parameters too
         normalized_data = data
         for column in ['P', 'V', 'ED']:
-            min_val = self.min_vals[column]
-            max_val = self.max_vals[column]
-            if max_val - min_val != 0:
-                normalized_data[column] = (normalized_data[column] - min_val) / (max_val - min_val)
-            else:
-                normalized_data[column] = 0.0  # If all values are the same, set to 0
-
-        # Normalize VX and VY based on joint VX
-        max_val = self.max_vals['VXVY']
-        min_val = self.min_vals['VXVY']
-        for column in ['VX', 'VY']:
-            if max_val - min_val != 0:
-                normalized_data[column] = (normalized_data[column] - min_val) / (max_val - min_val)
+            # min_val = self.min_vals[column]
+            # max_val = self.max_vals[column]
+            # if max_val - min_val != 0:
+            #     normalized_data[column] = (normalized_data[column] - min_val) / (max_val - min_val)
+            # else:
+            #     normalized_data[column] = 0.0  # If all values are the same, set to 0
+            mean_val = self.mean_vals[column]
+            std_val = self.std_vals[column]
+            if std_val != 0:
+                normalized_data[column] = 2*np.pi * np.tanh((normalized_data[column] - mean_val) / std_val / 3)
             else:
                 normalized_data[column] = 0.0
+
+        # Normalize VX and VY based on joint VX
+        # max_val = self.max_vals['VXVY']
+        # min_val = self.min_vals['VXVY']
+        # for column in ['VX', 'VY']:
+        #     if max_val - min_val != 0:
+        #         normalized_data[column] = (normalized_data[column] - min_val) / (max_val - min_val)
+        #     else:
+        #         normalized_data[column] = 0.0
+        mean_val = self.mean_vals['VXVY']
+        std_val = self.std_vals['VXVY']
+        if std_val != 0:
+            normalized_data['VX'] = 2*np.pi * np.tanh((normalized_data['VX'] - mean_val) / std_val / 3)
+            normalized_data['VY'] = 2*np.pi * np.tanh((normalized_data['VY'] - mean_val) / std_val / 3)
+        else:
+            normalized_data['VX'] = 0.0
+            normalized_data['VY'] = 0.0
 
         return normalized_data
 
@@ -171,9 +245,9 @@ class PP_Processor:
             None
         """
         try:
-            self.load_max_min_values()
+            self.load_mean_std_values()
         except FileNotFoundError:
-            print("Max/min values not found. Please compute them first using compute_max_min_pp_values().")
+            print("Mean/std values not found. Please compute them first using compute_mean_std_pp_values().")
             return
 
         processed_data = {}
@@ -192,4 +266,5 @@ if __name__ == "__main__":
     processor = PP_Processor(pp_directory="./process_parameters/XYPT_commands")
 
     # processor.compute_max_min_pp_values()
+    # processor.compute_mean_std_pp_values()
     processor.process_all_pp_files()
