@@ -222,6 +222,9 @@ class PP_Processor:
         Returns:
             None
         """
+        # Only keep rows where Trigger (T) is > 0
+        data = data[data['T'] > 0].copy()
+
         # Create lag features for the previous 10 timesteps for P, VX, VY, V, and ED
         lag_params = ['P', 'VX', 'VY', 'V', 'ED']
         max_lag = 10
@@ -229,8 +232,8 @@ class PP_Processor:
             for lag in range(1, max_lag + 1):
                 data[f'{param}_prev_{lag}'] = data[param].shift(lag)
 
-        # Only keep rows where Trigger (T) is > 0
-        data = data[data['T'] > 0].copy()
+        # Repalce NaN values (from lagging) with 0
+        data.fillna(0, inplace=True)
 
         data.to_csv(output_file, index=False)
         print(f"Processed data saved to: {output_file}")
