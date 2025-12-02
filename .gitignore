@@ -134,3 +134,9 @@ qiskit.log
 
 # Process Parameter Files
 /process_parameters
+
+# Image files
+/meltpool_images
+
+# Ground truth data
+/ground_truth
