@@ -204,10 +204,17 @@ class MeltpoolPredictor(nn.Module):
 
     def save(self, path: str):
         torch.save(self.state_dict(), path)
+        print(f"Model saved to {path}")
 
     def load(self, path: str, map_location=DEVICE):
-        self.load_state_dict(torch.load(path, map_location=map_location))
+        try:
+            self.load_state_dict(torch.load(path, map_location=map_location))
+        except Exception as e:
+            print("\033[91mError loading model:", e)
+            print("Model will be initialized randomly.\033[0m")
+            return
         self.to(DEVICE)
+        print(f"Model loaded from {path}")
 
 
 if __name__ == "__main__":
@@ -226,7 +233,7 @@ if __name__ == "__main__":
 
     print("Length of dataset:", len(meltpool_data))
 
-    dataloader = DataLoader(meltpool_data, batch_size=4, shuffle=True)
+    dataloader = DataLoader(meltpool_data, batch_size=4)
 
     for batch in dataloader:
         pps, images, gt = batch
@@ -236,8 +243,12 @@ if __name__ == "__main__":
         break
 
     # Test the MeltpoolPredictors
-    net = MeltpoolPredictor(pp_input_dim=168, img_input_dim=(1,128,128), output_dim=1, hidden_dims=[64, 32], dropout=0.1).to(DEVICE)
+    net = MeltpoolPredictor(pp_input_dim=168, img_input_dim=(1,128,128), output_dim=1, hidden_dims=[64, 32]).to(DEVICE)
+    net.load("meltpool_predictor.pth", map_location=DEVICE)
     pps = pps.to(DEVICE)
     images = images.to(DEVICE)
     prediction = net(pps, images)
     print(prediction)
+
+    # Save the model
+    net.save("meltpool_predictor.pth")
