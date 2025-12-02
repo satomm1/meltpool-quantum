@@ -140,3 +140,6 @@ qiskit.log
 
 # Ground truth data
 /ground_truth
+
+# Trained Models
+*.pth
