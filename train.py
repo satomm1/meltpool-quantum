@@ -1,0 +1,251 @@
+import torch
+import torch.nn as nn
+from torch.utils.data import Subset, DataLoader
+from torchvision import transforms
+
+import numpy as np
+import matplotlib.pyplot as plt
+from tqdm import tqdm
+import time
+import argparse
+
+from predictor import MeltpoolPredictor, MeltpoolDataset
+
+DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+class NetworkTrainer:
+    def __init__(self,
+                 model: nn.Module,
+                 dataset: MeltpoolDataset,
+                 learning_rate: float = 0.001,
+                 batch_size: int = 32,
+                 train_split: float = 0.8,
+                 val_split: float = 0.1,
+                 test_split: float = 0.1,
+                 seed: int = 42):
+        self.model = model
+        self.dataset = dataset
+        self.learning_rate = learning_rate
+        self.batch_size = batch_size
+        self.seed = seed
+
+        # Renormalize splits (in case they don't sum to 1)
+        total = train_split + val_split + test_split
+        self.train_split = train_split / total
+        self.val_split = val_split / total
+        self.test_split = test_split / total
+
+        print("Using device:", DEVICE)
+
+        self.optimizer = torch.optim.Adam(self.model.parameters(), lr=self.learning_rate)
+        self.criterion = nn.MSELoss()
+
+        # Create the splits and data loaders
+        n = len(self.dataset)
+        indices = np.arange(n)
+
+        rng = np.random.default_rng(self.seed)
+        rng.shuffle(indices)
+
+        train_indices = indices[:int(train_split * n)]
+        val_indices = indices[int(train_split * n):int((train_split + val_split) * n)]
+        test_indices = indices[int((train_split + val_split) * n):]
+
+        assert len(train_indices) + len(val_indices) + len(test_indices) == n, "Splits do not sum to total dataset size"
+
+        self.train_set = Subset(self.dataset, train_indices)
+        self.val_set = Subset(self.dataset, val_indices)
+        self.test_set = Subset(self.dataset, test_indices)
+
+        # Seed PyTorch and provide a generator so DataLoader shuffle is reproducible
+        torch.manual_seed(self.seed)
+        dl_generator = torch.Generator(device='cpu')
+        dl_generator.manual_seed(self.seed)
+
+        self.train_loader = DataLoader(self.train_set, batch_size=self.batch_size, shuffle=True)
+        self.val_loader = DataLoader(self.val_set, batch_size=self.batch_size, shuffle=False)
+        self.test_loader = DataLoader(self.test_set, batch_size=self.batch_size, shuffle=False)
+
+        self.model.to(DEVICE)
+
+
+    def train(self, num_epochs: int = 1, save_path: str = None):
+
+        train_history = []
+        val_history = []
+
+        best_validation_loss = float('inf')
+        for epoch in range(1, num_epochs + 1):
+            epoch_start_time = time.time()
+
+            ######## TRAIN ########
+            self.model.train()
+            train_loss = 0
+
+            train_bar = tqdm(self.train_loader, desc=f"Epoch {epoch}/{num_epochs} [Train]", unit=" batch", leave=False)
+
+            for batch in train_bar:
+                # Get the inputs and move to device
+                pps, images, gt = batch
+                pps = pps.to(DEVICE)
+                images = images.to(DEVICE)
+                gt = gt.to(DEVICE)
+
+                # Zero the gradients
+                self.optimizer.zero_grad()
+
+                # Forward pass
+                outputs = self.model(pps, images)
+
+                # Get the loss
+                loss = self.criterion(outputs, gt)
+
+                # Backward pass and optimization
+                loss.backward()
+                self.optimizer.step()
+
+                train_loss += loss.item() * pps.size(0)
+                train_bar.set_postfix(loss=loss.item())
+
+            train_history.append(train_loss)
+
+            epoch_train_end_time = time.time()
+
+            ######## VALIDATION ########
+            self.model.eval()
+            val_loss = 0
+
+            val_bar = tqdm(self.val_loader, desc=f"Epoch {epoch}/{num_epochs} [Val]", unit=" batch", leave=False)
+
+            with torch.no_grad():
+                for batch in val_bar:
+                    # Get the inputs and move to device
+                    pps, images, gt = batch
+                    pps = pps.to(DEVICE)
+                    images = images.to(DEVICE)
+                    gt = gt.to(DEVICE)
+
+                    # Forward pass
+                    outputs = self.model(pps, images)
+
+                    # Get the loss
+                    loss = self.criterion(outputs, gt)
+
+                    val_loss += loss.item() * pps.size(0)
+                    val_bar.set_postfix(loss=loss.item())
+
+            val_history.append(val_loss)
+
+            epoch_val_end_time = time.time()
+            train_time = epoch_train_end_time - epoch_start_time
+            val_time = epoch_val_end_time - epoch_train_end_time
+
+            # Log the results
+            print(f"\r\nEpoch {epoch}/{num_epochs} - Train Loss: {train_loss:.6f} - Val Loss: {val_loss:.6f}")
+            print(f"Time - Train: {train_time:.2f}s, Val: {val_time:.2f}s\r\n")
+
+            # Save the model if a path is provided
+            if val_loss < best_validation_loss:
+                best_validation_loss = val_loss
+
+                if save_path is not None:
+                    self.model.save(save_path, print_msg=True)
+
+            # Pause briefly to ensure tqdm output is readable
+            time.sleep(0.1)
+
+        # Generate and save the training history plot
+        self.generate_history_plot(train_history, val_history)
+
+    def test(self):
+        """
+        Evaluate the model on the test set.
+
+        Returns:
+            float: Test loss
+        """
+        self.model.eval()
+
+        test_loss = 0
+        test_bar = tqdm(self.test_loader, desc="Testing", unit=" batch", leave=False)
+
+        with torch.no_grad():
+            for batch in test_bar:
+                # Get the inputs and move to device
+                pps, images, gt = batch
+                pps = pps.to(DEVICE)
+                images = images.to(DEVICE)
+                gt = gt.to(DEVICE)
+
+                # Forward pass
+                outputs = self.model(pps, images)
+
+                # Get the loss
+                loss = self.criterion(outputs, gt)
+
+                test_loss += loss.item() * pps.size(0)
+                test_bar.set_postfix(loss=loss.item())
+
+        print(f"Test Loss: {test_loss:.6f}")
+        return test_loss
+
+    def generate_history_plot(self, train_history, val_history, save_path: str = "training_history.png"):
+        epochs = np.arange(1, len(train_history) + 1)
+
+        plt.figure(figsize=(10, 6))
+        # ensure positive values for log scale
+        eps = 1e-8
+        train_vals = np.maximum(np.array(train_history, dtype=float), eps)
+        val_vals = np.maximum(np.array(val_history, dtype=float), eps)
+        plt.plot(epochs, train_vals, label='Training Loss')
+        plt.plot(epochs, val_vals, label='Validation Loss')
+        plt.xlabel('Epochs')
+        plt.ylabel('Loss')
+        plt.yscale('log')
+        plt.title('Training and Validation Loss History')
+        plt.legend()
+        plt.grid(True, which='both', linestyle='--', linewidth=0.5)
+        plt.savefig(save_path)
+        plt.close()
+        print(f"Training history plot saved to {save_path}")
+
+if __name__ == "__main__":
+
+    # Use command line arguments or config files to set parameters as needed
+
+
+    # Set your parameters
+    LR = 0.001
+    BATCH_SIZE = 16
+    EPOCHS = 3
+
+    meltpool_transforms = transforms.Compose([
+        transforms.Resize((128, 128)),
+        transforms.ToTensor(),
+    ])
+
+    # Create the Dataset
+    meltpool_data = MeltpoolDataset(
+        meltpool_dir="./meltpool_images",
+        pp_dir="./process_parameters/encoded_pp_files",
+        ground_truth_dir="./ground_truth",
+        image_transform=meltpool_transforms
+    )
+
+    net = MeltpoolPredictor(pp_input_dim=168, img_input_dim=(1,128,128), output_dim=1, hidden_dims=[64, 32]).to(DEVICE)
+    net.load("meltpool_predictor.pth", map_location=DEVICE)
+
+    trainer = NetworkTrainer(
+        model=net,
+        dataset=meltpool_data,
+        learning_rate=LR,
+        batch_size=BATCH_SIZE
+    )
+
+    trainer.train(num_epochs=EPOCHS, save_path="meltpool_predictor_trained.pth")
+
+    time.sleep(0.1)
+    trainer.test()
+
+
+
