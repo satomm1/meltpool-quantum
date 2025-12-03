@@ -211,13 +211,21 @@ class NetworkTrainer:
 
 if __name__ == "__main__":
 
-    # Use command line arguments or config files to set parameters as needed
+    # Use argparse to set parameters as needed
+    parser = argparse.ArgumentParser(description="Train Meltpool Predictor Network")
+    parser.add_argument('--lr', type=float, default=0.001, help='Learning rate')
+    parser.add_argument('--batch_size', type=int, default=16, help='Batch size')
+    parser.add_argument('--epochs', type=int, default=3, help='Number of epochs')
+    args = parser.parse_args()
 
+    LR = args.lr
+    BATCH_SIZE = args.batch_size
+    EPOCHS = args.epochs
 
-    # Set your parameters
-    LR = 0.001
-    BATCH_SIZE = 16
-    EPOCHS = 3
+    print("Training parameters:")
+    print(f"Learning Rate: {LR}")
+    print(f"Batch Size: {BATCH_SIZE}")
+    print(f"Epochs: {EPOCHS}")
 
     meltpool_transforms = transforms.Compose([
         transforms.Resize((128, 128)),
