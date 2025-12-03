@@ -202,9 +202,10 @@ class MeltpoolPredictor(nn.Module):
                 if m.bias is not None:
                     nn.init.zeros_(m.bias)
 
-    def save(self, path: str):
+    def save(self, path: str, print_msg=False):
         torch.save(self.state_dict(), path)
-        print(f"Model saved to {path}")
+        if print_msg:
+            print(f"Model saved to {path}")
 
     def load(self, path: str, map_location=DEVICE):
         try:
@@ -233,7 +234,7 @@ if __name__ == "__main__":
 
     print("Length of dataset:", len(meltpool_data))
 
-    dataloader = DataLoader(meltpool_data, batch_size=4)
+    dataloader = DataLoader(meltpool_data, batch_size=4, shuffle=True)
 
     for batch in dataloader:
         pps, images, gt = batch
@@ -241,6 +242,18 @@ if __name__ == "__main__":
         print("Meltpool images batch shape:", images.shape)
         print("Ground truth batch shape:", gt.shape)
         break
+
+    # import matplotlib.pyplot as plt
+    # batch_size = pps.shape[0]
+    # for i in range(batch_size):
+    #     pp = pps[i]
+    #     image = images[i]
+    #     meltpool_area = gt[i].item() * 100
+    #     # Now plot the meltpool
+    #     image_as_np = image.permute(1, 2, 0).numpy()
+    #     plt.imshow(image_as_np, cmap='gray')
+    #     plt.title(f"Meltpool Area: {meltpool_area:.4f} %")
+    #     plt.show()
 
     # Test the MeltpoolPredictors
     net = MeltpoolPredictor(pp_input_dim=168, img_input_dim=(1,128,128), output_dim=1, hidden_dims=[64, 32]).to(DEVICE)
