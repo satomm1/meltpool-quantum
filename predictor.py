@@ -53,7 +53,7 @@ class MeltpoolDataset(Dataset):
             if file.endswith('.csv'):
                 layer_num = int(file.split('_')[6].split('.')[0][5:])  # assuming filename format 'normalized_T500_3D_Scan_Strategies_fused_layerxxxx.csv'
 
-                if layer_num == 1 or layer_num == 5:
+                if layer_num == 1 or layer_num == 5 or layer_num == 6:
                     # Skip layers 1 and 5 as per original code
                     continue
 
@@ -71,7 +71,7 @@ class MeltpoolDataset(Dataset):
             for file in os.listdir(ground_truth_dir):
                 if file.endswith('.csv'):
                     layer_num = int(file.split('_')[-1].split('.')[0][5:])
-                    if layer_num == 1 or layer_num == 5:
+                    if layer_num == 1 or layer_num == 5 or layer_num == 6:
                         pass
                     else:
                         gt_data = pd.read_csv(os.path.join(ground_truth_dir, file))
