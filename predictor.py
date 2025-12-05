@@ -147,8 +147,12 @@ class MeltpoolPredictor(nn.Module):
         # Simple CNN for image feature extraction
         img_layers.append(nn.Conv2d(c, 16, kernel_size=3, stride=1, padding=1))
         img_layers.append(nn.ReLU())
+        img_layers.append(nn.Conv2d(16, 16, kernel_size=3, stride=1, padding=1))
+        img_layers.append(nn.ReLU())
         img_layers.append(nn.MaxPool2d(2, 2))
         img_layers.append(nn.Conv2d(16, 32, kernel_size=3, stride=1, padding=1))
+        img_layers.append(nn.ReLU())
+        img_layers.append(nn.Conv2d(32, 32, kernel_size=3, stride=1, padding=1))
         img_layers.append(nn.ReLU())
         img_layers.append(nn.MaxPool2d(2, 2))
         img_layers.append(nn.Flatten())

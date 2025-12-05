@@ -240,7 +240,7 @@ if __name__ == "__main__":
         image_transform=meltpool_transforms
     )
 
-    net = MeltpoolPredictor(pp_input_dim=168, img_input_dim=(1,128,128), output_dim=1, hidden_dims=[64, 32]).to(DEVICE)
+    net = MeltpoolPredictor(pp_input_dim=168, img_input_dim=(1,128,128), output_dim=1, hidden_dims=[128,128,64,64,32]).to(DEVICE)
     net.load("meltpool_predictor.pth", map_location=DEVICE)
 
     trainer = NetworkTrainer(
