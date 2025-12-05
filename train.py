@@ -8,6 +8,7 @@ import matplotlib.pyplot as plt
 from tqdm import tqdm
 import time
 import argparse
+import os
 
 from predictor import MeltpoolPredictor, MeltpoolDataset
 
@@ -69,7 +70,7 @@ class NetworkTrainer:
         self.model.to(DEVICE)
 
 
-    def train(self, num_epochs: int = 1, save_path: str = None):
+    def train(self, num_epochs: int = 1, save_path: str = None, log_path: str = None):
 
         train_history = []
         val_history = []
@@ -143,6 +144,11 @@ class NetworkTrainer:
             # Log the results
             print(f"\r\nEpoch {epoch}/{num_epochs} - Train Loss: {train_loss:.6f} - Val Loss: {val_loss:.6f}")
             print(f"Time - Train: {train_time:.2f}s, Val: {val_time:.2f}s\r\n")
+
+            if log_path is not None:
+                with open(log_path, "a") as log_file:
+                    log_file.write(f"Epoch {epoch}/{num_epochs} - Train Loss: {train_loss:.6f} - Val Loss: {val_loss:.6f}\n")
+                    log_file.write(f"Time - Train: {train_time:.2f}s, Val: {val_time:.2f}s\n\n")
 
             # Save the model if a path is provided
             if val_loss < best_validation_loss:
@@ -233,6 +239,22 @@ if __name__ == "__main__":
     print(f"Model Load Path: {LOAD_PATH}")
     print(f"Model Save Path: {SAVE_PATH}")
 
+    # Setup Logging
+    log_dir = "./log"
+    # Create log directory if it doesn't exist
+    if not os.path.exists(log_dir):
+        os.makedirs(log_dir)
+    # Get counts of files in log directory
+    log_file_count = len([name for name in os.listdir(log_dir) if os.path.isfile(os.path.join(log_dir, name))])
+    log_file_path = os.path.join(log_dir, f"training_log_{log_file_count + 1}.txt")
+    # Append to the log file
+    with open(log_file_path, "a") as log_file:
+        log_file.write(f'Learning Rate: {LR}\n')
+        log_file.write(f'Batch Size: {BATCH_SIZE}\n')
+        log_file.write(f'Epochs: {EPOCHS}\n')
+        log_file.write(f'Model Load Path: {LOAD_PATH}\n')
+        log_file.write(f'Model Save Path: {SAVE_PATH}\n\n')
+
     meltpool_transforms = transforms.Compose([
         transforms.Resize((128, 128)),
         transforms.ToTensor(),
@@ -256,7 +278,7 @@ if __name__ == "__main__":
         batch_size=BATCH_SIZE
     )
 
-    trainer.train(num_epochs=EPOCHS, save_path=SAVE_PATH)
+    trainer.train(num_epochs=EPOCHS, save_path=SAVE_PATH, log_path=log_file_path)
 
     time.sleep(0.1)
     trainer.test()

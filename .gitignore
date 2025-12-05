@@ -143,3 +143,6 @@ qiskit.log
 
 # Trained Models
 *.pth
+
+# Logs
+/log
