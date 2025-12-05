@@ -30,7 +30,6 @@ class MeltpoolDataset(Dataset):
         meltpool_dir: str,
         pp_dir: str,
         ground_truth_dir: Optional[str] = None,
-        pp_transform: Optional[Callable] = None,
         image_transform: Optional[Callable] = None,
     ):
         # Save the dataset directories
@@ -39,7 +38,6 @@ class MeltpoolDataset(Dataset):
         self.ground_truth_dir = ground_truth_dir
 
         # Save transforms
-        self.pp_transform = pp_transform
         self.image_transform = image_transform
 
         # Initialize data storage
@@ -94,8 +92,6 @@ class MeltpoolDataset(Dataset):
 
         # Get the process parameter data
         x = self.X[layer_num][idx]
-        if self.pp_transform:
-            x = self.pp_transform(x)
         x = torch.tensor(x, dtype=torch.float32)
 
         # Get the meltpool image
