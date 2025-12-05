@@ -230,6 +230,8 @@ if __name__ == "__main__":
     print(f"Learning Rate: {LR}")
     print(f"Batch Size: {BATCH_SIZE}")
     print(f"Epochs: {EPOCHS}")
+    print(f"Model Load Path: {LOAD_PATH}")
+    print(f"Model Save Path: {SAVE_PATH}")
 
     meltpool_transforms = transforms.Compose([
         transforms.Resize((128, 128)),
