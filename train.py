@@ -216,11 +216,15 @@ if __name__ == "__main__":
     parser.add_argument('--lr', type=float, default=0.001, help='Learning rate')
     parser.add_argument('--batch_size', type=int, default=16, help='Batch size')
     parser.add_argument('--epochs', type=int, default=3, help='Number of epochs')
+    parser.add_argument('--save_path', type=str, default='meltpool_predictor_trained.pth', help='Path to save the trained model')
+    parser.add_argument('--load_path', type=str, default='meltpool_predictor_trained.pth', help='Path to load the pre-trained model')
     args = parser.parse_args()
 
     LR = args.lr
     BATCH_SIZE = args.batch_size
     EPOCHS = args.epochs
+    SAVE_PATH = args.save_path
+    LOAD_PATH = args.load_path
 
     print("Training parameters:")
     print(f"Learning Rate: {LR}")
@@ -241,7 +245,7 @@ if __name__ == "__main__":
     )
 
     net = MeltpoolPredictor(pp_input_dim=168, img_input_dim=(1,128,128), output_dim=1, hidden_dims=[128,128,64,64,32]).to(DEVICE)
-    net.load("meltpool_predictor.pth", map_location=DEVICE)
+    net.load(LOAD_PATH, map_location=DEVICE)
 
     trainer = NetworkTrainer(
         model=net,
@@ -250,7 +254,7 @@ if __name__ == "__main__":
         batch_size=BATCH_SIZE
     )
 
-    trainer.train(num_epochs=EPOCHS, save_path="meltpool_predictor_trained.pth")
+    trainer.train(num_epochs=EPOCHS, save_path=SAVE_PATH)
 
     time.sleep(0.1)
     trainer.test()
