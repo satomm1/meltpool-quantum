@@ -94,6 +94,12 @@ class PPEncoderPhysical(PPEncoder):
         isa_circuit = self.pm.run(self.bc)
         isa_observables = [observable.apply_layout(isa_circuit.layout) for observable in observables]
 
+        print("About to use IBM Quantum Resources...")
+        perform_quantum = input("Are you sure you want to continue? (Y/N): ")
+        if perform_quantum.lower() != 'y':
+            print("Aborting quantum execution.")
+            return None
+
         # Create the Estimator and run the circuit
         estimator = Estimator(mode=self.backend)
         estimator.options.twirling.enable_gates = True  # Enable Pauli Twirling for error mitigation
