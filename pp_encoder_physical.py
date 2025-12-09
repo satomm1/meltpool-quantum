@@ -1,15 +1,8 @@
 import numpy as np
 from qiskit.circuit import QuantumCircuit, Parameter, ParameterVector
-from qiskit.quantum_info import SparsePauliOp
 from qiskit.transpiler import generate_preset_pass_manager
+from qiskit_ibm_runtime import QiskitRuntimeService, EstimatorV2 as Estimator
 
-from qiskit_ibm_runtime import QiskitRuntimeService
-from qiskit_ibm_runtime import EstimatorV2 as Estimator
-
-
-import pandas as pd
-import os
-import tqdm
 import json
 
 from pp_encoder import PPEncoder
@@ -59,8 +52,8 @@ class PPEncoderPhysical(PPEncoder):
 
         # Initialize backend simulator using IBM Runtime's Estimator V2
         service = QiskitRuntimeService()
-        backend = service.least_busy(operational=True, simulator=False, min_num_qubits=num_qubits)
-        print(backend.name)
+        self.backend = service.least_busy(operational=True, simulator=False, min_num_qubits=num_qubits)
+        self.pm = generate_preset_pass_manager(backend=self.backend, optimization_level=1)
         # self.estimator = Estimator(mode=backend)
 
         # Establish the parameters
@@ -82,6 +75,36 @@ class PPEncoderPhysical(PPEncoder):
         for i in range(self.num_qubits):
             self.circuit.ry(theta[i], i)
             self.circuit.rz(phi[i], i)
+
+    def run_circuit(self):
+        """
+        Run the quantum circuit with the assigned process parameters and return the expectation values
+        for the observables.
+
+        Args:
+            None
+        Returns:
+            Expectation values for each observable (list)
+        """
+        if self.bc is None:
+            self.assign_pps()  # Assign random values if none assigned yet
+
+        observables = self.get_observables()
+
+        isa_circuit = self.pm.run(self.bc)
+        isa_observables = [observable.apply_layout(isa_circuit.layout) for observable in observables]
+
+        # Create the Estimator and run the circuit
+        estimator = Estimator(mode=self.backend)
+        estimator.options.twirling.enable_gates = True  # Enable Pauli Twirling for error mitigation
+        estimator.options.resilience.measure_mitigation = True  # Enable TREX for measurement error mitigation
+        job = estimator.run([(isa_circuit, isa_observables)])
+        print("Job ID:", job.job_id())
+        result = job.result()[0]
+        print("Expectation values:", result.data.evs)
+
+        return result.data.evs
+
 
 if __name__ == "__main__":
     num_pps = len(PP_NAMES) * (NUM_LAG + 1)  # Total number of process parameters to encode
