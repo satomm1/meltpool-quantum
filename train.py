@@ -10,7 +10,8 @@ import time
 import argparse
 import os
 
-from predictor import MeltpoolPredictor, MeltpoolDataset
+from predictor import MeltpoolPredictorQuantum, MeltpoolDataset
+from utils import save_model, load_model
 
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
@@ -155,7 +156,7 @@ class NetworkTrainer:
                 best_validation_loss = val_loss
 
                 if save_path is not None:
-                    self.model.save(save_path, print_msg=True)
+                    save_model(self.model, save_path)
 
             # Pause briefly to ensure tqdm output is readable
             time.sleep(0.1)
@@ -268,8 +269,8 @@ if __name__ == "__main__":
         image_transform=meltpool_transforms
     )
 
-    net = MeltpoolPredictor(pp_input_dim=168, img_input_dim=(1,128,128), output_dim=1, hidden_dims=[128,128,64,64,32]).to(DEVICE)
-    net.load(LOAD_PATH, map_location=DEVICE)
+    net = MeltpoolPredictorQuantum(pp_input_dim=168, img_input_dim=(1, 128, 128), output_dim=1, hidden_dims=[128, 128, 64, 64, 32]).to(DEVICE)
+    load_model(net, LOAD_PATH)
 
     trainer = NetworkTrainer(
         model=net,

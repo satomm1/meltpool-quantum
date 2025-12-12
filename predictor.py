@@ -10,6 +10,8 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torchvision import transforms
 
+from utils import save_model, load_model
+
 # device
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
@@ -108,16 +110,17 @@ class MeltpoolDataset(Dataset):
         return x, image
 
 class MeltpoolPredictor(nn.Module):
+class MeltpoolPredictorQuantum(nn.Module):
     """
     A configurable neural network.
-    - input_dim: dimensionality of input features
+    - pp_input_dim: dimensionality of process parameter input features
+    - img_input_dim: dimensionality of meltpool image input (channels, height, width
     - output_dim: dimensionality of network output (logits)
     - hidden_dims: list of hidden layer sizes
     - activation: nn.Module class for activation (e.g. nn.ReLU)
     - dropout: dropout probability between hidden layers
     - use_batchnorm: whether to use BatchNorm1d after hidden layers
     """
-
     def __init__(
         self,
         pp_input_dim: int,
@@ -209,21 +212,6 @@ class MeltpoolPredictor(nn.Module):
                 if m.bias is not None:
                     nn.init.zeros_(m.bias)
 
-    def save(self, path: str, print_msg=False):
-        torch.save(self.state_dict(), path)
-        if print_msg:
-            print(f"Model saved to {path}")
-
-    def load(self, path: str, map_location=DEVICE):
-        try:
-            self.load_state_dict(torch.load(path, map_location=map_location))
-        except Exception as e:
-            print("\033[91mError loading model:", e)
-            print("Model will be initialized randomly.\033[0m")
-            return
-        self.to(DEVICE)
-        print(f"Model loaded from {path}")
-
 
 if __name__ == "__main__":
     meltpool_transforms = transforms.Compose([
@@ -263,12 +251,12 @@ if __name__ == "__main__":
     #     plt.show()
 
     # Test the MeltpoolPredictors
-    net = MeltpoolPredictor(pp_input_dim=168, img_input_dim=(1,128,128), output_dim=1, hidden_dims=[64, 32]).to(DEVICE)
-    net.load("meltpool_predictor.pth", map_location=DEVICE)
+    net = MeltpoolPredictorQuantum(pp_input_dim=168, img_input_dim=(1, 128, 128), output_dim=1, hidden_dims=[64, 32]).to(DEVICE)
+    load_model(net, "meltpool_predictor.pth")
     pps = pps.to(DEVICE)
     images = images.to(DEVICE)
     prediction = net(pps, images)
     print(prediction)
 
     # Save the model
-    net.save("meltpool_predictor.pth")
+    save_model(net, "meltpool_predictor.pth")
