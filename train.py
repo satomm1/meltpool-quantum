@@ -24,12 +24,14 @@ class NetworkTrainer:
                  train_split: float = 0.8,
                  val_split: float = 0.1,
                  test_split: float = 0.1,
-                 seed: int = 42):
+                 seed: int = 42,
+                 mode: str = "full"):
         self.model = model
         self.dataset = dataset
         self.learning_rate = learning_rate
         self.batch_size = batch_size
         self.seed = seed
+        self.mode = mode
 
         # Renormalize splits (in case they don't sum to 1)
         total = train_split + val_split + test_split
@@ -100,7 +102,12 @@ class NetworkTrainer:
                 outputs = self.model(pps, images)
 
                 # Get the loss
-                loss = self.criterion(outputs, gt)
+                if self.mode == "full":
+                    loss = self.criterion(outputs, gt)
+                elif self.mode == "image_only":
+                    loss = self.criterion(outputs, images)
+                else:
+                    raise ValueError(f"Invalid mode: {self.mode}")
 
                 # Backward pass and optimization
                 loss.backward()
@@ -131,7 +138,12 @@ class NetworkTrainer:
                     outputs = self.model(pps, images)
 
                     # Get the loss
-                    loss = self.criterion(outputs, gt)
+                    if self.mode == "full":
+                        loss = self.criterion(outputs, gt)
+                    elif self.mode == "image_only":
+                        loss = self.criterion(outputs, images)
+                    else:
+                        raise ValueError(f"Invalid mode: {self.mode}")
 
                     val_loss += loss.item() * pps.size(0)
                     val_bar.set_postfix(loss=loss.item())
