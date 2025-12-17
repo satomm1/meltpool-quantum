@@ -4,6 +4,9 @@ import torch.nn.functional as F
 from torchvision import transforms
 from predictor import MeltpoolDataset
 from train import NetworkTrainer
+from utils import save_model, load_model
+
+import time
 
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
@@ -80,6 +83,13 @@ class UNet(nn.Module):
         out = self.outc(x)
         return out
 
+    def forward_encoder(self, x):
+        x1 = self.inc(x)
+        x2 = self.down1(x1)
+        x3 = self.down2(x2)
+        x4 = self.down3(x3)
+        return x4
+
 
 if __name__ == "__main__":
     meltpool_transforms = transforms.Compose([
@@ -106,3 +116,6 @@ if __name__ == "__main__":
     )
 
     trainer.train(num_epochs=3, save_path="unet_trained.pth")
+
+    time.sleep(0.1)
+    trainer.test()
