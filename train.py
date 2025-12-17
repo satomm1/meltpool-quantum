@@ -200,7 +200,12 @@ class NetworkTrainer:
                 outputs = self.model(pps, images)
 
                 # Get the loss
-                loss = self.criterion(outputs, gt)
+                if self.mode == "full":
+                    loss = self.criterion(outputs, gt)
+                elif self.mode == "image_only":
+                    loss = self.criterion(outputs, images)
+                else:
+                    raise ValueError(f"Invalid mode: {self.mode}")
 
                 test_loss += loss.item() * pps.size(0)
                 test_bar.set_postfix(loss=loss.item())
