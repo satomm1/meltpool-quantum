@@ -41,7 +41,15 @@ class NetworkTrainer:
 
         print("Using device:", DEVICE)
 
-        self.optimizer = torch.optim.Adam(self.model.parameters(), lr=self.learning_rate)
+        # Define the optimizer and loss function
+        if self.mode == "full":
+            parameters_to_update = list(self.model.pp_model.parameters()) + list(self.model.model.parameters())
+            self.optimizer = torch.optim.Adam(parameters_to_update, lr=self.learning_rate)
+        elif self.mode == "image_only":
+            self.optimizer = torch.optim.Adam(self.model.parameters(), lr=self.learning_rate)
+        else:
+            raise ValueError(f"Invalid mode: {self.mode}")
+
         self.criterion = nn.MSELoss()
 
         # Create the splits and data loaders

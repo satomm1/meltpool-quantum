@@ -110,6 +110,92 @@ class MeltpoolDataset(Dataset):
         return x, image
 
 class MeltpoolPredictor(nn.Module):
+class DoubleConv(nn.Module):
+    def __init__(self, in_channels, out_channels):
+        super().__init__()
+        self.conv = nn.Sequential(
+            nn.Conv2d(in_channels, out_channels, kernel_size=3, padding=1),
+            nn.BatchNorm2d(out_channels),
+            nn.ReLU(inplace=True),
+            nn.Conv2d(out_channels, out_channels, kernel_size=3, padding=1),
+            nn.BatchNorm2d(out_channels),
+            nn.ReLU(inplace=True)
+        )
+
+    def forward(self, x):
+        return self.conv(x)
+
+class Down(nn.Module):
+    def __init__(self, in_channels, out_channels):
+        super().__init__()
+        self.block = nn.Sequential(
+            DoubleConv(in_channels, out_channels),
+            nn.MaxPool2d(2)
+        )
+
+    def forward(self, x):
+        return self.block(x)
+
+class Up(nn.Module):
+    def __init__(self, in_channels, out_channels):
+        super().__init__()
+        self.up = nn.ConvTranspose2d(
+            in_channels, out_channels, kernel_size=2, stride=2
+        )
+        self.conv = DoubleConv(in_channels, out_channels)
+
+    def forward(self, x1, x2):
+        x1 = self.up(x1)
+
+        # Pad if needed (for odd-sized inputs)
+        diffY = x2.size()[2] - x1.size()[2]
+        diffX = x2.size()[3] - x1.size()[3]
+        x1 = F.pad(x1, [diffX // 2, diffX - diffX // 2,
+                        diffY // 2, diffY - diffY // 2])
+
+        x = torch.cat([x2, x1], dim=1)
+        return self.conv(x)
+
+class UNet(nn.Module):
+    def __init__(self, in_channels=3, num_classes=1):
+        super().__init__()
+
+        self.inc = DoubleConv(in_channels, 64)
+        self.down1 = Down(64, 128)
+        self.down2 = Down(128, 256)
+        self.down3 = Down(256, 512)
+
+        self.up1 = Up(512, 256)
+        self.up2 = Up(256, 128)
+        self.up3 =  Up(128, 64)
+
+        self.outc = nn.Conv2d(64, num_classes, kernel_size=1)
+
+    def forward(self, pps, x):
+        x1 = self.inc(x)
+        x2 = self.down1(x1)
+        x3 = self.down2(x2)
+        x4 = self.down3(x3)
+
+        x = self.up1(x4, x3)
+        x = self.up2(x, x2)
+        x = self.up3(x, x1)
+        out = self.outc(x)
+        return out
+
+    def forward_encoder(self, x):
+        x1 = self.inc(x)
+        x2 = self.down1(x1)
+        x3 = self.down2(x2)
+        x4 = self.down3(x3)
+        return x4
+
+    def initialize_weights_randomly(self):
+        for m in self.modules():
+            if isinstance(m, nn.Conv2d) or isinstance(m, nn.ConvTranspose2d):
+                nn.init.kaiming_normal_(m.weight)
+                if m.bias is not None:
+                    nn.init.constant_(m.bias, 0)
 class MeltpoolPredictorQuantum(nn.Module):
     """
     A configurable neural network.
@@ -144,25 +230,28 @@ class MeltpoolPredictorQuantum(nn.Module):
                 pp_layers.append(nn.Dropout(dropout))
             in_dim = h
 
-        img_layers: List[nn.Module] = []
-        c, h, w = img_input_dim
+        # img_layers: List[nn.Module] = []
+        # c, h, w = img_input_dim
+        #
+        # # Simple CNN for image feature extraction
+        # img_layers.append(nn.Conv2d(c, 16, kernel_size=3, stride=1, padding=1))
+        # img_layers.append(nn.ReLU())
+        # img_layers.append(nn.Conv2d(16, 16, kernel_size=3, stride=1, padding=1))
+        # img_layers.append(nn.ReLU())
+        # img_layers.append(nn.MaxPool2d(2, 2))
+        # img_layers.append(nn.Conv2d(16, 32, kernel_size=3, stride=1, padding=1))
+        # img_layers.append(nn.ReLU())
+        # img_layers.append(nn.Conv2d(32, 32, kernel_size=3, stride=1, padding=1))
+        # img_layers.append(nn.ReLU())
+        # img_layers.append(nn.MaxPool2d(2, 2))
+        # img_layers.append(nn.Flatten())
+        #
+        # img_feature_dim = 32 * (h // 4) * (w // 4)  # after two maxpool layers
+        #
+        # self.img_extractor = nn.Sequential(*img_layers)
 
-        # Simple CNN for image feature extraction
-        img_layers.append(nn.Conv2d(c, 16, kernel_size=3, stride=1, padding=1))
-        img_layers.append(nn.ReLU())
-        img_layers.append(nn.Conv2d(16, 16, kernel_size=3, stride=1, padding=1))
-        img_layers.append(nn.ReLU())
-        img_layers.append(nn.MaxPool2d(2, 2))
-        img_layers.append(nn.Conv2d(16, 32, kernel_size=3, stride=1, padding=1))
-        img_layers.append(nn.ReLU())
-        img_layers.append(nn.Conv2d(32, 32, kernel_size=3, stride=1, padding=1))
-        img_layers.append(nn.ReLU())
-        img_layers.append(nn.MaxPool2d(2, 2))
-        img_layers.append(nn.Flatten())
+        img_feature_dim=512*16*16  # assuming input image size is 128x128
 
-        img_feature_dim = 32 * (h // 4) * (w // 4)  # after two maxpool layers
-
-        self.img_extractor = nn.Sequential(*img_layers)
         in_dim += img_feature_dim  # combine pp features and img features
 
         combined_layers: List[nn.Module] = []
@@ -177,8 +266,16 @@ class MeltpoolPredictorQuantum(nn.Module):
         combined_layers.append(nn.Linear(in_dim, output_dim))
 
         self.pp_model = nn.Sequential(*pp_layers)
-        self.img_model = nn.Sequential(*img_layers)
+        # self.img_model = nn.Sequential(*img_layers)
+
+        self.img_model = UNet(in_channels=1, num_classes=1)
+        load_model(self.img_model, "unet_trained.pth")
+        for p in self.img_model.parameters():
+            p.requires_grad = False
+        self.img_model.eval()
+
         self.model = nn.Sequential(*combined_layers)
+
 
         self._init_weights()
         self.to(DEVICE)
@@ -194,7 +291,9 @@ class MeltpoolPredictorQuantum(nn.Module):
         Returns raw logits (no activation like softmax).
         """
         pp_features = self.pp_model(pps)
-        img_features = self.img_extractor(imgs)
+        # img_features = self.img_extractor(imgs)
+        img_features = self.img_model.forward_encoder(imgs)
+        img_features = img_features.view(img_features.size(0), -1)  # flatten
         pps = torch.cat((pp_features, img_features), dim=1)
         return self.model(pps)
 
