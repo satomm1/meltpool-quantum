@@ -90,6 +90,15 @@ class UNet(nn.Module):
         x4 = self.down3(x3)
         return x4
 
+    def initialize_weights_randomly(self):
+        for m in self.modules():
+            if isinstance(m, nn.Conv2d) or isinstance(m, nn.ConvTranspose2d):
+                nn.init.kaiming_normal_(m.weight)
+                if m.bias is not None:
+                    nn.init.constant_(m.bias, 0)
+
+        print("UNet weights initialized randomly.")
+
 
 if __name__ == "__main__":
     meltpool_transforms = transforms.Compose([
@@ -106,6 +115,7 @@ if __name__ == "__main__":
     )
 
     net = UNet(in_channels=1, num_classes=1).to(DEVICE)
+    net.initialize_weights_randomly()
 
     trainer = NetworkTrainer(
         model=net,
