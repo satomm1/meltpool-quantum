@@ -215,7 +215,8 @@ class MeltpoolPredictorQuantum(nn.Module):
         pp_input_dim: int,
         img_input_dim: (int, int, int),
         output_dim: int,
-        hidden_dims: List[int] = (128, 64),
+        pp_hidden_dims: List[int] = (128, 64),
+        combined_hidden_dims: List[int] = (128, 64),
         activation: Type[nn.Module] = nn.ReLU,
         dropout: float = 0.0,
         use_batchnorm: bool = False,
@@ -224,7 +225,7 @@ class MeltpoolPredictorQuantum(nn.Module):
         pp_layers: List[nn.Module] = []
         in_dim = pp_input_dim
 
-        for h in hidden_dims:
+        for h in pp_hidden_dims:
             pp_layers.append(nn.Linear(in_dim, h))
             if use_batchnorm:
                 pp_layers.append(nn.BatchNorm1d(h))
@@ -258,7 +259,7 @@ class MeltpoolPredictorQuantum(nn.Module):
         in_dim += img_feature_dim  # combine pp features and img features
 
         combined_layers: List[nn.Module] = []
-        for h in hidden_dims:
+        for h in combined_hidden_dims:
             combined_layers.append(nn.Linear(in_dim, h))
             if use_batchnorm:
                 combined_layers.append(nn.BatchNorm1d(h))
