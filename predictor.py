@@ -97,8 +97,12 @@ class MeltpoolDataset(Dataset):
         x = torch.tensor(x, dtype=torch.float32)
 
         # Get the meltpool image
-        img_path = self.meltpool_dir + f"/layer{layer_num}/layer{layer_num}_{idx+1}.png"
-        image = Image.open(img_path)
+        prior_img_idx = idx  # Image indexing starts from 1
+        if prior_img_idx == 0:
+            image = Image.new('L', (128, 128))  # black image for first index
+        else:
+            img_path = self.meltpool_dir + f"/layer{layer_num}/layer{layer_num}_{prior_img_idx}.png"
+            image = Image.open(img_path)
         if self.image_transform:
             image = self.image_transform(image)
 
