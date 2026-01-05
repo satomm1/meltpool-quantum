@@ -275,6 +275,8 @@ if __name__ == "__main__":
     log_file_path = os.path.join(log_dir, f"training_log_{log_file_count + 1}.txt")
     # Append to the log file
     with open(log_file_path, "a") as log_file:
+        timestamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
+        log_file.write(f"Timestamp: {timestamp}\n")
         log_file.write(f'Learning Rate: {LR}\n')
         log_file.write(f'Batch Size: {BATCH_SIZE}\n')
         log_file.write(f'Epochs: {EPOCHS}\n')
