@@ -262,10 +262,41 @@ class PP_Processor:
             self.save_data(normalized_data, normalized_output_file)
         return
 
+class PP_Input_Creator:
+
+    def __init__(self,
+                 normalized_pp_directory="./process_parameters/normalized_processed_pp_files",
+                 input_directory="./process_parameters/classical_pp_inputs"):
+        """
+        Initialize the PP_Input_Creator with the directory containing normalized PP files.
+
+        Args:
+            normalized_pp_directory: Directory path where normalized PP files are stored (str)
+            input_directory: Directory path to save the classical PP inputs (str)
+        """
+        self.normalized_pp_directory = normalized_pp_directory
+        self.pp_files = [f for f in os.listdir(normalized_pp_directory) if f.endswith('.csv')]
+        self.input_directory = input_directory
+        if not os.path.exists(self.input_directory):
+            os.makedirs(self.input_directory)
+
+    def create_classical_inputs(self):
+        # Load each normalized PP file and save the relevant columns as numpy arrays
+        for file_name in self.pp_files:
+            file_path = os.path.join(self.normalized_pp_directory, file_name)
+            data = pd.read_csv(file_path)
+
+            # Select relevant columns (all columns except X, Y, T)
+            relevant_columns = [col for col in data.columns if col not in ['X', 'Y', 'T']]
+            pp_data = data[relevant_columns]
+
+            # Now save the data to a csv file
+            output_file = os.path.join(self.input_directory, f"{file_name}")
+            pp_data.to_csv(output_file, index=False)
+            print(f"Classical input data saved to: {output_file}")
 
 if __name__ == "__main__":
     processor = PP_Processor(pp_directory="./process_parameters/XYPT_commands")
 
-    # processor.compute_max_min_pp_values()
-    # processor.compute_mean_std_pp_values()
-    processor.process_all_pp_files()
+    input_creator = PP_Input_Creator()
+    input_creator.create_classical_inputs()
