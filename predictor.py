@@ -199,6 +199,76 @@ class UNet(nn.Module):
                 nn.init.kaiming_normal_(m.weight)
                 if m.bias is not None:
                     nn.init.constant_(m.bias, 0)
+
+class MeltpoolPredictorBaseline(nn.Module):
+    """
+        A configurable neural network used for purely classical melt pool tasks
+        We first need to encode the process parameters using a neural network, and
+        then use the same neural network as in MeltpoolPredictorQuantum to combine the encoded
+        process parameters with the meltpool image features.
+        Args:
+        - pp_input_dim: dimensionality of process parameter input features
+        - img_input_dim: dimensionality of meltpool image input (channels, height, width
+        - output_dim: dimensionality of network output (logits)
+        - hidden_dims: list of hidden layer sizes
+        - activation: nn.Module class for activation (e.g. nn.ReLU)
+        - dropout: dropout probability between hidden layers
+        - use_batchnorm: whether to use BatchNorm1d after hidden layers
+        """
+    def __init__(
+        self,
+        pp_input_dim: int,
+        pp_quantum_dim: int,
+        img_input_dim: (int, int, int),
+        output_dim: int,
+        hidden_dims: List[int] = (128, 64),
+        activation: Type[nn.Module] = nn.ReLU,
+        dropout: float = 0.0,
+        use_batchnorm: bool = False,
+    ):
+        super().__init__()
+        self.quantum_model = MeltpoolPredictorQuantum(
+            pp_input_dim=pp_quantum_dim,
+            img_input_dim=img_input_dim,
+            output_dim=output_dim,
+            pp_hidden_dims=hidden_dims,
+            activation=activation,
+            dropout=dropout,
+            use_batchnorm=use_batchnorm,
+        )
+
+        pp_hidden_dims = [512, 256, 256, pp_quantum_dim]
+
+        pp_encoder_layers: List[nn.Module] = []
+        in_dim = pp_input_dim
+        for h in pp_hidden_dims:
+            pp_encoder_layers.append(nn.Linear(in_dim, h))
+            if use_batchnorm:
+                pp_encoder_layers.append(nn.BatchNorm1d(h))
+            pp_encoder_layers.append(activation())
+            if dropout > 0.0:
+                pp_encoder_layers.append(nn.Dropout(dropout))
+            in_dim = h
+
+        self.pp_encoder = nn.Sequential(*pp_encoder_layers)
+
+    def forward(self, pps: torch.Tensor, imgs: torch.Tensor) -> torch.Tensor:
+        """
+        First encodes the process parameters using a neural network, then combines
+        the encoded process parameters with the meltpool image features using the
+        same neural network structure as in Quantum Encoded Meltpool Predictor.
+
+        Args:
+            pps: the process parameters tensor (batch_size x input_dim)
+            imgs: the meltpool images tensor (batch_size x channels x height x width)
+
+        Returns:
+            the prediction tensor (batch_size x output_dim)
+        """
+        encoded_pps = self.pp_encoder(pps)  # Encode the process parameters
+        return self.quantum_model(encoded_pps, imgs)  # Use the quantum model structure for prediction
+
+
 class MeltpoolPredictorQuantum(nn.Module):
     """
     A configurable neural network.
@@ -353,8 +423,40 @@ if __name__ == "__main__":
     #     plt.title(f"Meltpool Area: {meltpool_area:.4f} %")
     #     plt.show()
 
-    # Test the MeltpoolPredictors
-    net = MeltpoolPredictorQuantum(pp_input_dim=168, img_input_dim=(1, 128, 128), output_dim=1, hidden_dims=[64, 32]).to(DEVICE)
+    # Test the MeltpoolPredictorQuantum
+    net = MeltpoolPredictorQuantum(pp_input_dim=168, img_input_dim=(1, 128, 128), output_dim=1, pp_hidden_dims=[64, 32]).to(DEVICE)
+    load_model(net, "meltpool_predictor.pth")
+    pps = pps.to(DEVICE)
+    images = images.to(DEVICE)
+    prediction = net(pps, images)
+    print(prediction)
+
+    # Save the model
+    save_model(net, "meltpool_predictor.pth")
+
+    ############## Test Classical Dataset/Predictor ##############
+
+    # Test the Classical Input Dataset
+    meltpool_data = MeltpoolDataset(
+        meltpool_dir="./meltpool_images",
+        pp_dir="./process_parameters/classical_pp_inputs",
+        ground_truth_dir="./ground_truth",
+        image_transform=meltpool_transforms
+    )
+
+    print("Length of dataset:", len(meltpool_data))
+
+    dataloader = DataLoader(meltpool_data, batch_size=4, shuffle=True)
+
+    for batch in dataloader:
+        pps, images, gt = batch
+        print("Process parameters batch shape:", pps.shape)
+        print("Meltpool images batch shape:", images.shape)
+        print("Ground truth batch shape:", gt.shape)
+        break
+
+    # Test the MeltpoolPredictorBaseline
+    net = MeltpoolPredictorBaseline(pp_input_dim=57, pp_quantum_dim=168, img_input_dim=(1, 128, 128), output_dim=1, hidden_dims=[64, 32]).to(DEVICE)
     load_model(net, "meltpool_predictor.pth")
     pps = pps.to(DEVICE)
     images = images.to(DEVICE)
