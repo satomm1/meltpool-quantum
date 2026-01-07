@@ -221,7 +221,8 @@ class MeltpoolPredictorBaseline(nn.Module):
         pp_quantum_dim: int,
         img_input_dim: (int, int, int),
         output_dim: int,
-        hidden_dims: List[int] = (128, 64),
+        pp_hidden_dims: List[int] = (128, 64),
+        combined_hidden_dims: List[int] = (128, 64),
         activation: Type[nn.Module] = nn.ReLU,
         dropout: float = 0.0,
         use_batchnorm: bool = False,
@@ -231,7 +232,8 @@ class MeltpoolPredictorBaseline(nn.Module):
             pp_input_dim=pp_quantum_dim,
             img_input_dim=img_input_dim,
             output_dim=output_dim,
-            pp_hidden_dims=hidden_dims,
+            pp_hidden_dims=pp_hidden_dims,
+            combined_hidden_dims=combined_hidden_dims,
             activation=activation,
             dropout=dropout,
             use_batchnorm=use_batchnorm,
@@ -456,7 +458,7 @@ if __name__ == "__main__":
         break
 
     # Test the MeltpoolPredictorBaseline
-    net = MeltpoolPredictorBaseline(pp_input_dim=57, pp_quantum_dim=168, img_input_dim=(1, 128, 128), output_dim=1, hidden_dims=[64, 32]).to(DEVICE)
+    net = MeltpoolPredictorBaseline(pp_input_dim=57, pp_quantum_dim=168, img_input_dim=(1, 128, 128), output_dim=1, pp_hidden_dims=[64, 32]).to(DEVICE)
     load_model(net, "meltpool_predictor.pth")
     pps = pps.to(DEVICE)
     images = images.to(DEVICE)
