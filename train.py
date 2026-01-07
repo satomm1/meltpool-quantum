@@ -183,6 +183,11 @@ class NetworkTrainer:
                 if save_path is not None:
                     save_model(self.model, save_path)
 
+            # Always save the latest model
+            if save_path is not None:
+                latest_save_path = save_path.replace(".pth", "_latest.pth")
+                save_model(self.model, latest_save_path)
+
             # Pause briefly to ensure tqdm output is readable
             time.sleep(0.1)
 
