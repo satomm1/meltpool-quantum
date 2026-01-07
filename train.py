@@ -10,7 +10,7 @@ import time
 import argparse
 import os
 
-from predictor import MeltpoolPredictorQuantum, MeltpoolDataset
+from predictor import MeltpoolPredictorQuantum, MeltpoolPredictorBaseline, MeltpoolDataset
 from utils import save_model, load_model
 
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -47,6 +47,11 @@ class NetworkTrainer:
             self.optimizer = torch.optim.Adam(parameters_to_update, lr=self.learning_rate)
         elif self.mode == "image_only":
             self.optimizer = torch.optim.Adam(self.model.parameters(), lr=self.learning_rate)
+        elif self.mode == "baseline":
+            parameters_to_update = ( list((self.model.pp_encoder.parameters())) +
+                                    list(self.model.quantum_model.pp_model.parameters()) +
+                                    list(self.model.quantum_model.model.parameters()))
+            self.optimizer = torch.optim.Adam(parameters_to_update, lr=self.learning_rate)
         else:
             raise ValueError(f"Invalid mode: {self.mode}")
 
@@ -110,7 +115,7 @@ class NetworkTrainer:
                 outputs = self.model(pps, images)
 
                 # Get the loss
-                if self.mode == "full":
+                if self.mode == "full" or self.mode == "baseline":
                     loss = self.criterion(outputs, gt)
                 elif self.mode == "image_only":
                     loss = self.criterion(outputs, images)
@@ -146,7 +151,7 @@ class NetworkTrainer:
                     outputs = self.model(pps, images)
 
                     # Get the loss
-                    if self.mode == "full":
+                    if self.mode == "full" or self.mode == "baseline":
                         loss = self.criterion(outputs, gt)
                     elif self.mode == "image_only":
                         loss = self.criterion(outputs, images)
@@ -250,6 +255,7 @@ if __name__ == "__main__":
     parser.add_argument('--epochs', type=int, default=3, help='Number of epochs')
     parser.add_argument('--save_path', type=str, default='meltpool_predictor_trained.pth', help='Path to save the trained model')
     parser.add_argument('--load_path', type=str, default='meltpool_predictor_trained.pth', help='Path to load the pre-trained model')
+    parser.add_argument('--model_type', type=str, default='quantum', choices=['quantum', 'baseline'], help='Type of model to use')
     args = parser.parse_args()
 
     LR = args.lr
@@ -257,8 +263,10 @@ if __name__ == "__main__":
     EPOCHS = args.epochs
     SAVE_PATH = args.save_path
     LOAD_PATH = args.load_path
+    MODEL_TYPE = args.model_type
 
     print("Training parameters:")
+    print(f"Model Type: {MODEL_TYPE}")
     print(f"Learning Rate: {LR}")
     print(f"Batch Size: {BATCH_SIZE}")
     print(f"Epochs: {EPOCHS}")
@@ -276,6 +284,7 @@ if __name__ == "__main__":
     # Append to the log file
     with open(log_file_path, "a") as log_file:
         timestamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
+        log_file.write(f"Training the {MODEL_TYPE} model\n")
         log_file.write(f"Timestamp: {timestamp}\n")
         log_file.write(f'Learning Rate: {LR}\n')
         log_file.write(f'Batch Size: {BATCH_SIZE}\n')
@@ -288,25 +297,42 @@ if __name__ == "__main__":
         transforms.ToTensor(),
     ])
 
+    if MODEL_TYPE == 'baseline':
+        pp_dir = "./process_parameters/classical_pp_inputs"
+    elif MODEL_TYPE == 'quantum':
+        pp_dir = "./process_parameters/encoded_pp_files"
+    else:
+        raise ValueError(f"Invalid MODEL_TYPE: {MODEL_TYPE}")
+
     # Create the Dataset
     meltpool_data = MeltpoolDataset(
         meltpool_dir="./meltpool_images",
-        pp_dir="./process_parameters/encoded_pp_files",
+        pp_dir=pp_dir,
         ground_truth_dir="./ground_truth",
         image_transform=meltpool_transforms
     )
 
-    net = MeltpoolPredictorQuantum(pp_input_dim=168, img_input_dim=(1, 128, 128), output_dim=1,
-                                   pp_hidden_dims=[128,128,64,64],
-                                   combined_hidden_dims=[2048,1024,512,256,128,64,32]
-                                   ).to(DEVICE)
+    if MODEL_TYPE == 'baseline':
+        net = MeltpoolPredictorBaseline(pp_input_dim=57, pp_quantum_dim=168, img_input_dim=(1, 128, 128), output_dim=1,
+                                       pp_hidden_dims=[128,128,64,64],
+                                       combined_hidden_dims=[2048,1024,512,256,128,64,32]
+                                       ).to(DEVICE)
+        mode = "baseline"
+    elif MODEL_TYPE == 'quantum':
+        net = MeltpoolPredictorQuantum(pp_input_dim=168, img_input_dim=(1, 128, 128), output_dim=1,
+                                       pp_hidden_dims=[128,128,64,64],
+                                       combined_hidden_dims=[2048,1024,512,256,128,64,32]
+                                       ).to(DEVICE)
+        mode = "full"
     load_model(net, LOAD_PATH)
+
 
     trainer = NetworkTrainer(
         model=net,
         dataset=meltpool_data,
         learning_rate=LR,
-        batch_size=BATCH_SIZE
+        batch_size=BATCH_SIZE,
+        mode=mode
     )
 
     trainer.train(num_epochs=EPOCHS, save_path=SAVE_PATH, log_path=log_file_path)
