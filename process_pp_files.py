@@ -297,6 +297,8 @@ class PP_Input_Creator:
 
 if __name__ == "__main__":
     processor = PP_Processor(pp_directory="./process_parameters/XYPT_commands")
+    processor.compute_mean_std_pp_values()
+    processor.process_all_pp_files()
 
     input_creator = PP_Input_Creator()
     input_creator.create_classical_inputs()
