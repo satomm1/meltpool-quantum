@@ -218,7 +218,7 @@ class NetworkTrainer:
                 outputs = self.model(pps, images)
 
                 # Get the loss
-                if self.mode == "full":
+                if self.mode == "full" or self.mode == "baseline":
                     loss = self.criterion(outputs, gt)
                 elif self.mode == "image_only":
                     loss = self.criterion(outputs, images)
