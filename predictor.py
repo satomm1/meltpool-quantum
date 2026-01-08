@@ -106,10 +106,13 @@ class MeltpoolDataset(Dataset):
         if self.image_transform:
             image = self.image_transform(image)
 
-        if self.ground_truth_dir:
-            gt = self.ground_truth[layer_num][idx]
-            gt = torch.tensor(gt, dtype=torch.float32)
-            return x, image, gt
+        try:
+            if self.ground_truth_dir:
+                gt = self.ground_truth[layer_num][idx]
+                gt = torch.tensor(gt, dtype=torch.float32)
+                return x, image, gt
+        except IndexError:
+            print(f"IndexError: layer {layer_num}, idx {idx}")
 
         return x, image
 
