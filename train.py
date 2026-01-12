@@ -194,7 +194,7 @@ class NetworkTrainer:
         # Generate and save the training history plot
         self.generate_history_plot(train_history, val_history)
 
-    def test(self):
+    def test(self, log_path: str = None):
         """
         Evaluate the model on the test set.
 
@@ -229,6 +229,11 @@ class NetworkTrainer:
                 test_bar.set_postfix(loss=loss.item())
 
         print(f"Test Loss: {test_loss:.6f}")
+
+        if log_path is not None:
+            with open(log_path, "a") as log_file:
+                log_file.write(f"Test Loss: {test_loss:.6f}\n")
+
         return test_loss
 
     def generate_history_plot(self, train_history, val_history, save_path: str = "training_history.png"):
@@ -343,7 +348,7 @@ if __name__ == "__main__":
     trainer.train(num_epochs=EPOCHS, save_path=SAVE_PATH, log_path=log_file_path)
 
     time.sleep(0.1)
-    trainer.test()
+    trainer.test(log_path=log_file_path)
 
 
 
