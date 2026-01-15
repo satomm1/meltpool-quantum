@@ -3,8 +3,17 @@ from PIL import Image
 import os
 import argparse
 
-def process_layer():
-    pass
+def process_layer(layer_num: int, input_dir: str, output_dir: str):
+    layer_dir = os.path.join(input_dir, f"MIA_L{layer_num:04d}")
+    output_layer_dir = os.path.join(output_dir, f"Processed_L{layer_num:04d}")
+
+    if not os.path.exists(output_layer_dir):
+        os.makedirs(output_layer_dir)
+
+    image_files = [f for f in os.listdir(layer_dir) if f.endswith('.bmp')]
+
+    print(len(image_files))
+
 
 def process_image():
     pass
