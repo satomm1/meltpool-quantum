@@ -22,9 +22,9 @@ if __name__ == "__main__":
 
     # Set up argument parser
     parser = argparse.ArgumentParser(description="Process meltpool images.")
-    parser.add_argument('--input_dir', type=str, required=True, help='Directory containing input images', default="../85196AB9232E7202E053245706813DFA2044/In-situ Meas Data/Melt Pool Camera")
-    parser.add_argument('--output_dir', type=str, required=True, help='Directory to save processed images', default="../processed_images")
-    parser.add_argument('--operation', type=str, required=True, choices=['layer', 'all'], default='all', help='Operation to perform: process a specific layer or all images')
+    parser.add_argument('--input_dir', type=str, help='Directory containing input images', default="../85196AB9232E7202E053245706813DFA2044/In-situ Meas Data/Melt Pool Camera")
+    parser.add_argument('--output_dir', type=str, help='Directory to save processed images', default="../processed_images")
+    parser.add_argument('--operation', type=str, choices=['layer', 'all'], default='all', help='Operation to perform: process a specific layer or all images')
     parser.add_argument('--layer_num', type=int, help='Layer number to process (required if operation is "layer")')
     args = parser.parse_args()
 
