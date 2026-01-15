@@ -19,6 +19,8 @@ def process_layer(layer_num: int, input_dir: str, output_dir: str):
     for image_file in image_files:
         image_path = os.path.join(layer_dir, image_file)
         processed_image = process_image(image_path)
+        output_image_path = os.path.join(output_layer_dir, image_file.replace('.bmp', '.png'))
+        Image.fromarray(processed_image).save(output_image_path)
     print(f"   ...processed {len(image_files)} images.")
 
 def process_image(image_path):
