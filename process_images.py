@@ -3,7 +3,11 @@ from PIL import Image
 import os
 import argparse
 
+MELTPOOL_THRESHOLD = 150
+
 def process_layer(layer_num: int, input_dir: str, output_dir: str):
+    print("Processing layer: ", layer_num)
+
     layer_dir = os.path.join(input_dir, f"MIA_L{layer_num:04d}")
     output_layer_dir = os.path.join(output_dir, f"Processed_L{layer_num:04d}")
 
@@ -12,11 +16,66 @@ def process_layer(layer_num: int, input_dir: str, output_dir: str):
 
     image_files = [f for f in os.listdir(layer_dir) if f.endswith('.bmp')]
 
-    print(len(image_files))
+    for image_file in image_files:
+        image_path = os.path.join(layer_dir, image_file)
+        processed_image = process_image(image_path)
+    print(f"   ...processed {len(image_files)} images.")
 
+def process_image(image_path):
+    image = np.array(Image.open(image_path))  # Load image as numpy array (already grayscale)
 
-def process_image():
-    pass
+    # Find the primary meltpool region
+    primary_meltpool = image > MELTPOOL_THRESHOLD
+
+    # Get 100x100 region around the primary meltpool
+    coords = np.column_stack(np.where(primary_meltpool))
+    if coords.size == 0:
+        # No meltpool detected, return a blank image
+        processed_image = np.zeros((100, 100), dtype=image.dtype)
+        return processed_image
+
+    # Calculate center of meltpool
+    y_min, x_min = coords.min(axis=0)
+    y_max, x_max = coords.max(axis=0)
+    center_y = (y_min + y_max) // 2
+    center_x = (x_min + x_max) // 2
+
+    # Define cropping boundaries
+    start_y = max(center_y - 50, 0)
+    end_y = min(center_y + 50, image.shape[0])
+    start_x = max(center_x - 50, 0)
+    end_x = min(center_x + 50, image.shape[1])
+
+    cropped_image = image[start_y:end_y, start_x:end_x]
+
+    # Determine if we need to pad and by how much to make it 100x100
+    if (end_y - start_y) < 100:
+        if start_y == 0:
+            pad_y_beginning = 50 - center_y
+            pad_y_end = 0
+        else:
+            pad_y_beginning = 0
+            pad_y_end = 50 - (image.shape[0] - center_y)
+    else:
+        pad_y_beginning = 0
+        pad_y_end = 0
+
+    if (end_x - start_x) < 100:
+        if start_x == 0:
+            pad_x_beginning = 50 - center_x
+            pad_x_end = 0
+        else:
+            pad_x_beginning = 0
+            pad_x_end = 50 - (image.shape[1] - center_x)
+    else:
+        pad_x_beginning = 0
+        pad_x_end = 0
+
+    # Actually pad the image
+    processed_image = np.pad(cropped_image,
+                          ((pad_y_beginning, pad_y_end), (pad_x_beginning, pad_x_end)),
+                          mode='constant', constant_values=0)
+    return processed_image
 
 if __name__ == "__main__":
 
@@ -49,4 +108,4 @@ if __name__ == "__main__":
                 layers_to_process.append(layer_num)
 
     for layer in layers_to_process:
-        process_layer(layer)
+        process_layer(layer, input_dir, output_dir)
