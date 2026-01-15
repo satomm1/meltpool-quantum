@@ -18,7 +18,7 @@ def process_layer(layer_num: int, input_dir: str, output_dir: str):
 def process_image():
     pass
 
-def __main__():
+if __name__ == "__main__":
 
     # Set up argument parser
     parser = argparse.ArgumentParser(description="Process meltpool images.")
