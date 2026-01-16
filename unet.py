@@ -3,6 +3,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.data import DataLoader
 from torchvision import transforms
+from torch.utils.tensorboard import SummaryWriter
 from predictor import MeltpoolDataset
 from train import NetworkTrainer
 from utils import save_model, load_model
@@ -148,26 +149,47 @@ class ConvAutoencoder(nn.Module):
         reconstructed = self.decoder(latent)
         return reconstructed
 
-def train_autoencoder(model, dataset, num_epochs=10, batch_size=32, learning_rate=0.001):
+def train_autoencoder(model, criterion, optimizer, train_loader, val_loader, num_epochs=10,
+                      start_from_checkpoint=False,
+                      checkpoint_path="checkpoints/autoencoder_checkpoint.pth",
+                      best_model_path="models/autoencoder_best.pth",
+                      log_dir="runs/autoencoder_experiment"):
 
-    train_size = int(0.8 * len(dataset))
-    val_size = int(0.1 * len(dataset))
-    test_size = len(dataset) - train_size - val_size
-    train_dataset, val_dataset, test_dataset = torch.utils.data.random_split(
-        dataset, [train_size, val_size, test_size],
-        generator=torch.Generator().manual_seed(42)  # For reproducibility
-    )
+    # Initialize TensorBoard writer
+    writer = SummaryWriter(log_dir)
 
-    train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
-    val_loader = DataLoader(val_dataset, batch_size=batch_size, shuffle=False)
-    test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=False)
+    start_epoch = 0
+    best_val_loss = float('inf')
+    history = {'train_loss': [], 'val_loss': []}
 
-    criterion = nn.MSELoss()
-    optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate)
+    # Load from checkpoint if specified
+    if start_from_checkpoint:
+        try:
+            # Load the checkpoint and restore model and optimizer states
+            checkpoint = torch.load(checkpoint_path, map_location=DEVICE)
+            model.load_state_dict(checkpoint['model_state_dict'])
+            optimizer.load_state_dict(checkpoint['optimizer_state_dict'])
+            start_epoch = checkpoint['epoch'] + 1
+            best_val_loss = checkpoint['best_val_loss']
+            history = checkpoint['history']
 
-    for epoch in range(num_epochs):
+            # Make sure model/optimizer on correct device
+            model.to(DEVICE)  # Ensure model is on the correct device
+            for state in optimizer.state.values():
+                for k, v in state.items():
+                    if isinstance(v, torch.Tensor):
+                        state[k] = v.to(DEVICE)
 
-        # First do train dataset
+            print(f"Resumed training from checkpoint at epoch {start_epoch}.")
+        except Exception as e:
+            print("\033[91mError loading checkpoint:", e)
+            print("Starting training from scratch.\033[0m")
+
+    # Main Training Loop
+    for epoch in range(start_epoch, num_epochs):
+        print(f"\n--- Epoch {epoch+1}/{num_epochs} ---")
+
+        # Train Phase
         model.train()
         train_loss = 0.0
         for data in tqdm.tqdm(train_loader, desc=f"Train Epoch {epoch+1}/{num_epochs}"):
@@ -177,36 +199,52 @@ def train_autoencoder(model, dataset, num_epochs=10, batch_size=32, learning_rat
             loss = criterion(outputs, data)
             loss.backward()
             optimizer.step()
-            train_loss += loss.item() * data.size(0)
+            train_loss += loss.item()
 
-        avg_loss = train_loss / len(dataset)
-        print(f"Epoch [{epoch+1}/{num_epochs}], Loss: {avg_loss:.4f}")
-
-        # Second do validation dataset
+        # Validation Phase
         model.eval()
         val_loss = 0.0
-        for data in tqdm.tqdm(val_loader, desc=f"Validation Epoch {epoch+1}/{num_epochs}"):
-            data = data.to(DEVICE)
-            with torch.no_grad():
+        with torch.no_grad():
+            for data in tqdm.tqdm(val_loader, desc=f"Validation Epoch {epoch+1}/{num_epochs}"):
+                data = data.to(DEVICE)
                 outputs = model(data)
                 loss = criterion(outputs, data)
-            val_loss += loss.item() * data.size(0)
+                val_loss += loss.item()
 
-        avg_val_loss = val_loss / len(val_dataset)
-        print(f"Epoch [{epoch+1}/{num_epochs}], Validation Loss: {avg_val_loss:.4f}")
+        # Logging
+        avg_train_loss = train_loss / len(train_loader)
+        avg_val_loss = val_loss / len(val_loader)
 
-    # Finally do testing dataset
-    model.eval()
-    test_loss = 0.0
-    for data in tqdm.tqdm(test_loader, desc="Testing"):
-        data = data.to(DEVICE)
-        with torch.no_grad():
-            outputs = model(data)
-            loss = criterion(outputs, data)
-        test_loss += loss.item() * data.size(0)
-    avg_test_loss = test_loss / len(test_dataset)
-    print(f"Test Loss: {avg_test_loss:.4f}")
+        # Append to history
+        history['train_loss'].append(avg_train_loss)
+        history['val_loss'].append(avg_val_loss)
 
+        # TensorBoard logging
+        writer.add_scalar('Loss/train', avg_train_loss, epoch)
+        writer.add_scalar('Loss/validation', avg_val_loss, epoch)
+        writer.add_scalar('Loss', {'train': avg_train_loss, 'validation': avg_val_loss}, epoch)
+
+        print(f"Training Loss: {avg_train_loss:.4f} | Validation Loss: {avg_val_loss:.4f}")
+
+        # Save model if validation loss improved
+        if avg_val_loss < best_val_loss:
+            best_val_loss = avg_val_loss
+            save_model(model, best_model_path)
+            print(f"Model saved with validation loss: {best_val_loss:.4f}")
+
+        # Save a checkpoint for resuming
+        checkpoint = {
+            'epoch': epoch,
+            'model_state_dict': model.state_dict(),
+            'optimizer_state_dict': optimizer.state_dict(),
+            'best_val_loss': best_val_loss,
+            'history': history
+        }
+        torch.save(checkpoint, checkpoint_path)
+        print(f"Checkpoint saved at epoch {epoch+1}.")
+
+    print("\n--- Training Complete ---")
+    writer.close()
     return model
 
 
@@ -250,14 +288,30 @@ if __name__ == "__main__":
     model = ConvAutoencoder(in_channels=1, latent_dim=256).to(DEVICE)
     model.initialize_weights_randomly()
 
+    learning_rate = 0.001
+    batch_size = 32
+
+    criterion = nn.MSELoss()
+    optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate)
+
+    train_size = int(0.8 * len(meltpool_data))
+    val_size = int(0.1 * len(meltpool_data))
+    test_size = len(meltpool_data) - train_size - val_size
+    train_dataset, val_dataset, test_dataset = torch.utils.data.random_split(
+        meltpool_data, [train_size, val_size, test_size],
+        generator=torch.Generator().manual_seed(42)  # For reproducibility
+    )
+    train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
+    val_loader = DataLoader(val_dataset, batch_size=batch_size, shuffle=False)
+    test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=False)
+
     trained_model = train_autoencoder(
         model,
-        meltpool_data,
-        num_epochs=5,
-        batch_size=32,
-        learning_rate=0.001
+        criterion,
+        optimizer,
+        train_loader,
+        val_loader,
+        num_epochs=5
     )
-
-    save_model(trained_model, "models/conv_autoencoder_trained.pth")
 
 
