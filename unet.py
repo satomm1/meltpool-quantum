@@ -103,7 +103,7 @@ class UNet(nn.Module):
 
 
 class ConvAutoencoder(nn.Module):
-    def __init__(self, in_channels=1, latent_dim=256, image_input_size=100):
+    def __init__(self, in_channels=1, latent_dim=256, image_input_size=128):
         super().__init__()
 
         encoded_size = image_input_size // 8  # After 3 conv layers with stride 2
@@ -201,6 +201,7 @@ if __name__ == "__main__":
     # trainer.test()
 
     meltpool_transforms_ae = transforms.Compose([
+        transforms.Resize((128, 128)),
         transforms.ToTensor()
     ])
 
