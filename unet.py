@@ -178,7 +178,8 @@ def train_autoencoder(model, criterion, optimizer, train_loader, val_loader, num
             for state in optimizer.state.values():
                 for k, v in state.items():
                     if isinstance(v, torch.Tensor):
-                        state[k] = v.to(DEVICE)
+                        if k != 'step':
+                            state[k] = v.to(DEVICE)
 
             print(f"Resumed training from checkpoint at epoch {start_epoch}.")
         except Exception as e:
@@ -311,7 +312,7 @@ if __name__ == "__main__":
         optimizer,
         train_loader,
         val_loader,
-        num_epochs=5
+        num_epochs=20
     )
 
 
