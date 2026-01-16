@@ -156,6 +156,7 @@ def train_autoencoder(model, dataset, num_epochs=10, batch_size=32, learning_rat
     optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate)
 
     for epoch in range(num_epochs):
+        cumulative_loss = 0.0
         for data in tqdm.tqdm(dataloader, desc=f"Epoch {epoch+1}/{num_epochs}"):
             optimizer.zero_grad()
             data = data.to(DEVICE)
@@ -164,7 +165,10 @@ def train_autoencoder(model, dataset, num_epochs=10, batch_size=32, learning_rat
             loss.backward()
             optimizer.step()
 
-        print(f"Epoch [{epoch+1}/{num_epochs}], Loss: {loss.item():.4f}")
+            cumulative_loss += loss.item() * data.size(0)
+
+        avg_loss = cumulative_loss / len(dataset)
+        print(f"Epoch [{epoch+1}/{num_epochs}], Loss: {avg_loss:.4f}")
 
     return model
 
@@ -209,12 +213,14 @@ if __name__ == "__main__":
     model = ConvAutoencoder(in_channels=1, latent_dim=256).to(DEVICE)
     model.initialize_weights_randomly()
 
-    autoencoder_model = train_autoencoder(
+    trained_model = train_autoencoder(
         model,
         meltpool_data,
         num_epochs=5,
         batch_size=32,
         learning_rate=0.001
     )
+
+    save_model(trained_model, "models/conv_autoencoder_trained.pth")
 
 
