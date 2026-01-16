@@ -9,6 +9,7 @@ from utils import save_model, load_model
 from datasets import MeltpoolDataset2
 
 import time
+import tqdm
 
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
@@ -155,15 +156,13 @@ def train_autoencoder(model, dataset, num_epochs=10, batch_size=32, learning_rat
     optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate)
 
     for epoch in range(num_epochs):
-        for data in dataloader:
+        for data in tqdm.tqdm(dataloader, desc=f"Epoch {epoch+1}/{num_epochs}"):
             optimizer.zero_grad()
             data = data.to(DEVICE)
             outputs = model(data)
             loss = criterion(outputs, data)
             loss.backward()
             optimizer.step()
-
-            print(1)
 
         print(f"Epoch [{epoch+1}/{num_epochs}], Loss: {loss.item():.4f}")
 
