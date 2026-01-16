@@ -222,7 +222,6 @@ def train_autoencoder(model, criterion, optimizer, train_loader, val_loader, num
         # TensorBoard logging
         writer.add_scalar('Loss/train', avg_train_loss, epoch)
         writer.add_scalar('Loss/validation', avg_val_loss, epoch)
-        writer.add_scalar('Loss', {'train': avg_train_loss, 'validation': avg_val_loss}, epoch)
 
         print(f"Training Loss: {avg_train_loss:.4f} | Validation Loss: {avg_val_loss:.4f}")
 
