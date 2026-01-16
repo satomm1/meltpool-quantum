@@ -1,6 +1,7 @@
 import torch
 from typing import Optional, Callable, Union, Tuple
 from torch.utils.data import Dataset
+from torchvision import transforms
 from PIL import Image
 import os
 import pandas as pd
@@ -119,7 +120,13 @@ class MeltpoolDataset2(Dataset):
             image_transform: Optional[Callable] = None,
     ):
         self.meltpool_dir = meltpool_dir
-        self.image_transform = image_transform
+
+        if image_transform is not None:
+            self.image_transform = image_transform
+        else:
+            self.image_transform =  transforms.Compose([
+                                        transforms.ToTensor(),
+                                    ])
 
         self.length = 0
         self.num_in_layer = dict()
@@ -154,9 +161,16 @@ class MeltpoolDataset2(Dataset):
         # Get path (idx starts from 0, images start from 1)
         img_path = self.meltpool_dir + f"/Processed_L{layer_num:04d}/frame{idx+1:05d}.png"
         image = Image.open(img_path)
-        if self.image_transform:
-            image = self.image_transform(image)
-        else:
-            image = torch.tensor(image, dtype=torch.float32)
+        image = self.image_transform(image)
 
         return image
+
+if __name__ == "__main__":
+    meltpool_transforms = transforms.Compose([
+        transforms.ToTensor(),
+    ])
+
+    # Create the Dataset
+    meltpool_data = MeltpoolDataset2(meltpool_dir="../processed_images", image_transform=meltpool_transforms)
+
+    print(meltpool_data[5463])
