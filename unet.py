@@ -149,26 +149,63 @@ class ConvAutoencoder(nn.Module):
         return reconstructed
 
 def train_autoencoder(model, dataset, num_epochs=10, batch_size=32, learning_rate=0.001):
-    # Set seed for reproducibility
-    dataloader = DataLoader(dataset, batch_size=batch_size, shuffle=True)
+
+    train_size = int(0.8 * len(dataset))
+    val_size = int(0.1 * len(dataset))
+    test_size = len(dataset) - train_size - val_size
+    train_dataset, val_dataset, test_dataset = torch.utils.data.random_split(
+        dataset, [train_size, val_size, test_size],
+        generator=torch.Generator().manual_seed(42)  # For reproducibility
+    )
+
+    train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
+    val_loader = DataLoader(val_dataset, batch_size=batch_size, shuffle=False)
+    test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=False)
 
     criterion = nn.MSELoss()
     optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate)
 
     for epoch in range(num_epochs):
-        cumulative_loss = 0.0
-        for data in tqdm.tqdm(dataloader, desc=f"Epoch {epoch+1}/{num_epochs}"):
+
+        # First do train dataset
+        model.train()
+        train_loss = 0.0
+        for data in tqdm.tqdm(train_loader, desc=f"Train Epoch {epoch+1}/{num_epochs}"):
             optimizer.zero_grad()
             data = data.to(DEVICE)
             outputs = model(data)
             loss = criterion(outputs, data)
             loss.backward()
             optimizer.step()
+            train_loss += loss.item() * data.size(0)
 
-            cumulative_loss += loss.item() * data.size(0)
-
-        avg_loss = cumulative_loss / len(dataset)
+        avg_loss = train_loss / len(dataset)
         print(f"Epoch [{epoch+1}/{num_epochs}], Loss: {avg_loss:.4f}")
+
+        # Second do validation dataset
+        model.eval()
+        val_loss = 0.0
+        for data in tqdm.tqdm(val_loader, desc=f"Validation Epoch {epoch+1}/{num_epochs}"):
+            data = data.to(DEVICE)
+            with torch.no_grad():
+                outputs = model(data)
+                loss = criterion(outputs, data)
+            val_loss += loss.item() * data.size(0)
+
+        avg_val_loss = val_loss / len(val_dataset)
+        print(f"Epoch [{epoch+1}/{num_epochs}], Validation Loss: {avg_val_loss:.4f}")
+
+    # Finally do testing dataset
+    model.eval()
+    test_loss = 0.0
+    for data in tqdm.tqdm(test_loader, desc="Testing"):
+        data = data.to(DEVICE)
+        with torch.no_grad():
+            outputs = model(data)
+            loss = criterion(outputs, data)
+        test_loss += loss.item() * data.size(0)
+    avg_test_loss = test_loss / len(test_dataset)
+    print(f"Test Loss: {avg_test_loss:.4f}")
 
     return model
 
