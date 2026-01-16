@@ -124,7 +124,7 @@ class ConvAutoencoder(nn.Module):
         self.decoder = nn.Sequential(
             nn.Linear(latent_dim, 256 * encoded_size * encoded_size),
             nn.ReLU(True),
-            nn.Unflatten(1, (256, 16, 16)),
+            nn.Unflatten(1, (256, encoded_size, encoded_size)),
             nn.ConvTranspose2d(256, 128, kernel_size=4, stride=2, padding=1),
             nn.ReLU(True),
             nn.ConvTranspose2d(128, 64, kernel_size=4, stride=2, padding=1),
