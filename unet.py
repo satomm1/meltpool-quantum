@@ -6,6 +6,7 @@ from torchvision import transforms
 from predictor import MeltpoolDataset
 from train import NetworkTrainer
 from utils import save_model, load_model
+from datasets import MeltpoolDataset2
 
 import time
 
@@ -144,12 +145,9 @@ class ConvAutoencoder(nn.Module):
         reconstructed = self.decoder(latent)
         return reconstructed
 
-def train_autoencoder(dataset, num_epochs=10, batch_size=32, learning_rate=0.001):
+def train_autoencoder(model, dataset, num_epochs=10, batch_size=32, learning_rate=0.001):
     # Set seed for reproducibility
     dataloader = DataLoader(dataset, batch_size=batch_size, shuffle=True)
-
-    model = ConvAutoencoder(in_channels=1, latent_dim=256).to(DEVICE)
-    model.initialize_weights_randomly()
 
     criterion = nn.MSELoss()
     optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate)
@@ -170,31 +168,50 @@ def train_autoencoder(dataset, num_epochs=10, batch_size=32, learning_rate=0.001
 
 
 if __name__ == "__main__":
-    meltpool_transforms = transforms.Compose([
-        transforms.Resize((128, 128)),
-        transforms.ToTensor(),
+    # meltpool_transforms = transforms.Compose([
+    #     transforms.Resize((128, 128)),
+    #     transforms.ToTensor(),
+    # ])
+    #
+    # # Create the Dataset
+    # meltpool_data = MeltpoolDataset(
+    #     meltpool_dir="./meltpool_images",
+    #     pp_dir="./process_parameters/encoded_pp_files",
+    #     ground_truth_dir="./ground_truth",
+    #     image_transform=meltpool_transforms
+    # )
+    #
+    # net = UNet(in_channels=1, num_classes=1).to(DEVICE)
+    # net.initialize_weights_randomly()
+    #
+    # trainer = NetworkTrainer(
+    #     model=net,
+    #     dataset=meltpool_data,
+    #     learning_rate=0.001,
+    #     batch_size=16,
+    #     mode="image_only"
+    # )
+    #
+    # trainer.train(num_epochs=3, save_path="unet_trained.pth")
+    #
+    # time.sleep(0.1)
+    # trainer.test()
+
+    meltpool_transforms_ae = transforms.Compose([
+        transforms.ToTensor()
     ])
 
-    # Create the Dataset
-    meltpool_data = MeltpoolDataset(
-        meltpool_dir="./meltpool_images",
-        pp_dir="./process_parameters/encoded_pp_files",
-        ground_truth_dir="./ground_truth",
-        image_transform=meltpool_transforms
+    meltpool_data = MeltpoolDataset2(meltpool_dir="../processed_images", image_transform=meltpool_transforms_ae)
+
+    model = ConvAutoencoder(in_channels=1, latent_dim=256).to(DEVICE)
+    model.initialize_weights_randomly()
+
+    autoencoder_model = train_autoencoder(
+        model,
+        meltpool_data,
+        num_epochs=5,
+        batch_size=32,
+        learning_rate=0.001
     )
 
-    net = UNet(in_channels=1, num_classes=1).to(DEVICE)
-    net.initialize_weights_randomly()
 
-    trainer = NetworkTrainer(
-        model=net,
-        dataset=meltpool_data,
-        learning_rate=0.001,
-        batch_size=16,
-        mode="image_only"
-    )
-
-    trainer.train(num_epochs=3, save_path="unet_trained.pth")
-
-    time.sleep(0.1)
-    trainer.test()
