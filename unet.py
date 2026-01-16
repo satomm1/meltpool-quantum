@@ -1,6 +1,7 @@
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from torch.utils.data import DataLoader
 from torchvision import transforms
 from predictor import MeltpoolDataset
 from train import NetworkTrainer
@@ -98,6 +99,74 @@ class UNet(nn.Module):
                     nn.init.constant_(m.bias, 0)
 
         print("UNet weights initialized randomly.")
+
+
+class ConvAutoencoder(nn.Module):
+    def __init__(self, in_channels=1, latent_dim=256):
+        super().__init__()
+
+        # Create the encoder
+        self.encoder = nn.Sequential(
+            nn.Conv2d(in_channels, 64, kernel_size=4, stride=2, padding=1),
+            nn.ReLU(True),
+            nn.Conv2d(64, 128, kernel_size=4, stride=2, padding=1),
+            nn.ReLU(True),
+            nn.Conv2d(128, 256, kernel_size=4, stride=2, padding=1),
+            nn.ReLU(True),
+            nn.Flatten(),
+            nn.Linear(256 * 16 * 16, latent_dim)
+        )
+
+        # Create the decoder
+        self.decoder = nn.Sequential(
+            nn.Linear(latent_dim, 256 * 16 * 16),
+            nn.ReLU(True),
+            nn.Unflatten(1, (256, 16, 16)),
+            nn.ConvTranspose2d(256, 128, kernel_size=4, stride=2, padding=1),
+            nn.ReLU(True),
+            nn.ConvTranspose2d(128, 64, kernel_size=4, stride=2, padding=1),
+            nn.ReLU(True),
+            nn.ConvTranspose2d(64, in_channels, kernel_size=4, stride=2, padding=1),
+            nn.Sigmoid()
+        )
+
+    def initialize_weights_randomly(self):
+        for m in self.modules():
+            if isinstance(m, nn.Conv2d) or isinstance(m, nn.ConvTranspose2d) or isinstance(m, nn.Linear):
+                nn.init.kaiming_normal_(m.weight)
+                if m.bias is not None:
+                    nn.init.constant_(m.bias, 0)
+
+        print("ConvAutoencoder weights initialized randomly.")
+
+    def forward(self, x):
+        latent = self.encoder(x)
+        reconstructed = self.decoder(latent)
+        return reconstructed
+
+def train_autoencoder(dataset, num_epochs=10, batch_size=32, learning_rate=0.001):
+    # Set seed for reproducibility
+    dataloader = DataLoader(dataset, batch_size=batch_size, shuffle=True)
+
+    model = ConvAutoencoder(in_channels=1, latent_dim=256).to(DEVICE)
+    model.initialize_weights_randomly()
+
+    criterion = nn.MSELoss()
+    optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate)
+
+    for epoch in range(num_epochs):
+        for data in dataloader:
+            optimizer.zero_grad()
+            outputs = model(data)
+            loss = criterion(outputs, data)
+            loss.backward()
+            optimizer.step()
+
+            print(1)
+
+        print(f"Epoch [{epoch+1}/{num_epochs}], Loss: {loss.item():.4f}")
+
+    return model
 
 
 if __name__ == "__main__":
