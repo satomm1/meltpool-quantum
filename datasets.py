@@ -151,9 +151,12 @@ class MeltpoolDataset2(Dataset):
     def __getitem__(self, idx: int) -> torch.Tensor:
         layer_num, idx = self.get_layer_from_index(idx)
 
-        img_path = self.meltpool_dir + f"/Processed_L{layer_num:04d}/frame{idx:05d}.png"
+        # Get path (idx starts from 0, images start from 1)
+        img_path = self.meltpool_dir + f"/Processed_L{layer_num:04d}/frame{idx+1:05d}.png"
         image = Image.open(img_path)
         if self.image_transform:
             image = self.image_transform(image)
+        else:
+            image = torch.tensor(image, dtype=torch.float32)
 
         return image
