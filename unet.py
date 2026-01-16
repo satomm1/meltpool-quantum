@@ -103,8 +103,10 @@ class UNet(nn.Module):
 
 
 class ConvAutoencoder(nn.Module):
-    def __init__(self, in_channels=1, latent_dim=256):
+    def __init__(self, in_channels=1, latent_dim=256, image_input_size=100):
         super().__init__()
+
+        encoded_size = image_input_size // 8  # After 3 conv layers with stride 2
 
         # Create the encoder
         self.encoder = nn.Sequential(
@@ -115,12 +117,12 @@ class ConvAutoencoder(nn.Module):
             nn.Conv2d(128, 256, kernel_size=4, stride=2, padding=1),
             nn.ReLU(True),
             nn.Flatten(),
-            nn.Linear(256 * 16 * 16, latent_dim)
+            nn.Linear(256 * encoded_size * encoded_size, latent_dim)
         )
 
         # Create the decoder
         self.decoder = nn.Sequential(
-            nn.Linear(latent_dim, 256 * 16 * 16),
+            nn.Linear(latent_dim, 256 * encoded_size * encoded_size),
             nn.ReLU(True),
             nn.Unflatten(1, (256, 16, 16)),
             nn.ConvTranspose2d(256, 128, kernel_size=4, stride=2, padding=1),
