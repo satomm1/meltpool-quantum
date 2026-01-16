@@ -166,7 +166,7 @@ def train_autoencoder(model, criterion, optimizer, train_loader, val_loader, num
     if start_from_checkpoint:
         try:
             # Load the checkpoint and restore model and optimizer states
-            checkpoint = torch.load(checkpoint_path, map_location=DEVICE)
+            checkpoint = torch.load(checkpoint_path, map_location='cpu')
             model.load_state_dict(checkpoint['model_state_dict'])
             optimizer.load_state_dict(checkpoint['optimizer_state_dict'])
             start_epoch = checkpoint['epoch'] + 1
@@ -284,8 +284,9 @@ if __name__ == "__main__":
 
     meltpool_data = MeltpoolDataset2(meltpool_dir="../processed_images", image_transform=meltpool_transforms_ae)
 
-    model = ConvAutoencoder(in_channels=1, latent_dim=256).to(DEVICE)
+    model = ConvAutoencoder(in_channels=1, latent_dim=256)
     model.initialize_weights_randomly()
+    model.to(DEVICE)
 
     learning_rate = 0.001
     batch_size = 32
