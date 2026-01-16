@@ -155,6 +155,7 @@ def train_autoencoder(model, dataset, num_epochs=10, batch_size=32, learning_rat
     for epoch in range(num_epochs):
         for data in dataloader:
             optimizer.zero_grad()
+            data = data.to(DEVICE)
             outputs = model(data)
             loss = criterion(outputs, data)
             loss.backward()
