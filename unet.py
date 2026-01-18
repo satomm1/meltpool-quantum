@@ -4,6 +4,9 @@ import torch.nn.functional as F
 from torch.utils.data import DataLoader
 from torchvision import transforms
 from torch.utils.tensorboard import SummaryWriter
+
+import matplotlib.pyplot as plt
+
 from predictor import MeltpoolDataset
 from train import NetworkTrainer
 from utils import save_model, load_model
@@ -105,7 +108,7 @@ class UNet(nn.Module):
 
 
 class ConvAutoencoder(nn.Module):
-    def __init__(self, in_channels=1, latent_dim=256, image_input_size=128):
+    def __init__(self, in_channels=1, latent_dim=1024, image_input_size=128):
         super().__init__()
 
         encoded_size = image_input_size // 8  # After 3 conv layers with stride 2
@@ -148,6 +151,9 @@ class ConvAutoencoder(nn.Module):
         latent = self.encoder(x)
         reconstructed = self.decoder(latent)
         return reconstructed
+
+    def encode(self, x):
+        return self.encoder(x)
 
 def train_autoencoder(model, criterion, optimizer, train_loader, val_loader, num_epochs=10,
                       start_from_checkpoint=False,
@@ -247,6 +253,52 @@ def train_autoencoder(model, criterion, optimizer, train_loader, val_loader, num
     writer.close()
     return model
 
+def test_autoencoder(model, criterion, test_loader, visualize=False):
+    model.eval()
+    test_loss = 0.0
+    with torch.no_grad():
+        for data in tqdm.tqdm(test_loader, desc="Testing"):
+            data = data.to(DEVICE)
+            outputs = model(data)
+            loss = criterion(outputs, data)
+            test_loss += loss.item()
+
+            if visualize:
+                # Visualize a few examples
+                num_examples = min(8, data.size(0))
+                fig, axes = plt.subplots(2, num_examples, figsize=(12, 6))
+                for i in range(num_examples):
+                    axes[0, i].imshow(data[i].cpu().squeeze(), cmap='gray')
+                    axes[0, i].set_title("Original")
+                    axes[0, i].axis('off')
+
+                    axes[1, i].imshow(outputs[i].cpu().squeeze(), cmap='gray')
+                    axes[1, i].set_title("Reconstructed")
+                    axes[1, i].axis('off')
+
+                plt.show()
+
+                # Plot difference between original and reconstructed
+                fig, axes = plt.subplots(1, num_examples, figsize=(12, 3))
+                for i in range(num_examples):
+                    difference = (data[i] - outputs[i])
+                    axes[i].imshow(difference.cpu().squeeze(), cmap='gray')
+                    axes[i].set_title("Difference")
+                    axes[i].axis('off')
+
+                encodings = model.encode(data)
+                # Plot the encodings for 2 of the examples
+                fig, axes = plt.subplots(1, 2, figsize=(6, 6))
+                for i in range(2):
+                    axes[i].plot(encodings[i].cpu().numpy())
+                    axes[i].set_title(f"Encoding {i+1}")
+                plt.show()
+
+
+    avg_test_loss = test_loss / len(test_loader)
+    print(f"Test Loss: {avg_test_loss:.4f}")
+    return avg_test_loss
+
 
 if __name__ == "__main__":
     # meltpool_transforms = transforms.Compose([
@@ -285,14 +337,14 @@ if __name__ == "__main__":
 
     meltpool_data = MeltpoolDataset2(meltpool_dir="../processed_images", image_transform=meltpool_transforms_ae)
 
-    model = ConvAutoencoder(in_channels=1, latent_dim=256)
+    model = ConvAutoencoder(in_channels=1, latent_dim=1024)
     model.initialize_weights_randomly()
     model.to(DEVICE)
 
     learning_rate = 0.001
     batch_size = 32
 
-    criterion = nn.MSELoss()
+    criterion = nn.BCELoss()
     optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate)
 
     train_size = int(0.8 * len(meltpool_data))
@@ -315,4 +367,7 @@ if __name__ == "__main__":
         num_epochs=20
     )
 
+
+    load_model(model, "models/autoencoder_best.pth")
+    test_autoencoder(model, criterion, test_loader, visualize=True)
 
