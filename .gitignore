@@ -133,7 +133,8 @@ dmypy.json
 qiskit.log
 
 # Process Parameter Files
-/process_parameters
+/process_parameters/*
+!/process_parameters/*indices.txt
 
 # Image files
 /meltpool_images
