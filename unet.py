@@ -109,7 +109,7 @@ class UNet(nn.Module):
 
 
 class ConvAutoencoder(nn.Module):
-    def __init__(self, in_channels=1, latent_dim=1024, image_input_size=128):
+    def __init__(self, in_channels=1, latent_dim=512, image_input_size=128):
         super().__init__()
 
         encoded_size = image_input_size // 8  # After 3 conv layers with stride 2
@@ -361,7 +361,7 @@ if __name__ == "__main__":
 
     meltpool_data = MeltpoolDataset2(meltpool_dir="../processed_images", image_transform=meltpool_transforms_ae)
 
-    model = ConvAutoencoder(in_channels=1, latent_dim=1024)
+    model = ConvAutoencoder(in_channels=1, latent_dim=512)
     model.initialize_weights_randomly()
     model.to(DEVICE)
 
@@ -392,6 +392,6 @@ if __name__ == "__main__":
     )
 
 
-    load_model(model, "models/autoencoder_best.pth")
+    load_model(model, "models/autoencoder_best_BCE512.pth")
     test_autoencoder(model, criterion, test_loader, visualize=True)
 
