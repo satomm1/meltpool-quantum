@@ -303,6 +303,10 @@ def test_autoencoder(model, criterion, test_loader, visualize=False):
 def save_split_indices(subset, split: str, save_path: str):
     """
     Save the indices of the dataset split to a file
+
+    This is to make sure we use the same splits for training the autoencoder
+    and the other downstream tasks.
+
     Args
         split: One of 'train', 'val', 'test'
         save_path: Path to save the indices
@@ -316,7 +320,7 @@ def save_split_indices(subset, split: str, save_path: str):
         os.remove(os.path.join(save_path, f"{split}_indices.txt"))
 
     for i in range(len(indices)):
-        layer_num, idx = dataset.get_layer_from_index(i)
+        layer_num, idx = dataset.get_layer_from_index(indices[i])
         with open(os.path.join(save_path, f"{split}_indices.txt"), 'a') as f:
             f.write(f"{layer_num},{idx}\n")
 
