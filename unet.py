@@ -6,6 +6,7 @@ from torchvision import transforms
 from torch.utils.tensorboard import SummaryWriter
 
 import matplotlib.pyplot as plt
+import os
 
 from predictor import MeltpoolDataset
 from train import NetworkTrainer
@@ -299,6 +300,25 @@ def test_autoencoder(model, criterion, test_loader, visualize=False):
     print(f"Test Loss: {avg_test_loss:.4f}")
     return avg_test_loss
 
+def save_split_indices(subset, split: str, save_path: str):
+    """
+    Save the indices of the dataset split to a file
+    Args
+        split: One of 'train', 'val', 'test'
+        save_path: Path to save the indices
+    """
+    dataset = subset.dataset
+    indices = subset.indices
+    indices = sorted(indices)
+
+    # Delete the file if it exists
+    if os.path.exists(os.path.join(save_path, f"{split}_indices.txt")):
+        os.remove(os.path.join(save_path, f"{split}_indices.txt"))
+
+    for i in range(len(indices)):
+        layer_num, idx = dataset.get_layer_from_index(i)
+        with open(os.path.join(save_path, f"{split}_indices.txt"), 'a') as f:
+            f.write(f"{layer_num},{idx}\n")
 
 if __name__ == "__main__":
     # meltpool_transforms = transforms.Compose([
