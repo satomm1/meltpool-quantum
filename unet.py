@@ -324,6 +324,36 @@ def save_split_indices(subset, split: str, save_path: str):
         with open(os.path.join(save_path, f"{split}_indices.txt"), 'a') as f:
             f.write(f"{layer_num},{idx}\n")
 
+def save_latent_vectors(model, subset, split: str, save_path: str):
+    """
+    Save the latent vectors of the dataset split to a file
+
+    Args
+        split: One of 'train', 'val', 'test'
+        save_path: Path to save the latent vectors
+    """
+    dataset = subset.dataset
+    indices = subset.indices
+    indices = sorted(indices)
+
+    # Delete the file if it exists
+    if os.path.exists(os.path.join(save_path, f"{split}_latent_vectors.pt")):
+        os.remove(os.path.join(save_path, f"{split}_latent_vectors.pt"))
+
+    all_latent_vectors = []
+
+    model.eval()
+    with torch.no_grad():
+        for i in tqdm.tqdm(range(len(indices)), desc=f"Encoding {split} set"):
+            image = dataset.__getitem__(indices[i])
+            image = image.to(DEVICE).unsqueeze(0)  # Add batch dimension
+            latent_vector = model.encode(image)
+            all_latent_vectors.append(latent_vector.cpu())
+
+    all_latent_vectors = torch.cat(all_latent_vectors, dim=0)
+    torch.save(all_latent_vectors, os.path.join(save_path, f"{split}_latent_vectors.pt"))
+    print(f"Saved latent vectors for {split} set to {os.path.join(save_path, f'{split}_latent_vectors.pt')}")
+
 if __name__ == "__main__":
     # meltpool_transforms = transforms.Compose([
     #     transforms.Resize((128, 128)),
@@ -394,4 +424,9 @@ if __name__ == "__main__":
 
     load_model(model, "models/autoencoder_best_BCE512.pth")
     test_autoencoder(model, criterion, test_loader, visualize=True)
+
+    # Save the latent vectors
+    save_latent_vectors(model, train_dataset, "train", "process_parameter")
+    save_latent_vectors(model, val_dataset, "val", "process_parameter")
+    save_latent_vectors(model, test_dataset, "test", "process_parameter")
 
