@@ -23,7 +23,7 @@ class MachineParameterDataset(Dataset):
     """
     Custom Dataset for loading machine parameter sequences and their target latent vectors.
     """
-    def __init__(self, mmap_location: str, index_location: str, target_latent_vectors_location: str, latent_dim: int = 512):
+    def __init__(self, mmap_location: str, index_location: str, target_latent_vectors_location: str):
         """
         Args:
             mmap_location (str): Path to the memory-mapped file containing the data.
@@ -37,8 +37,7 @@ class MachineParameterDataset(Dataset):
         mmap_shape = (self.num_samples*50, len(PP_TO_USE))  # Assuming each sequence has 50 time steps
         self.X = np.memmap(mmap_location, dtype=np.float32, mode="r", shape=mmap_shape)
 
-        latent_shape = (self.num_samples, latent_dim)
-        self.target_latent_vectors = np.memmap(target_latent_vectors_location, dtype=np.float32, mode="r", shape=latent_shape)
+        self.target_latent_vectors = torch.load(target_latent_vectors_location, map_location="cpu")
 
     def __len__(self):
         # Return the total number of samples
@@ -243,12 +242,12 @@ if __name__ == "__main__":
     train_dataset = MachineParameterDataset(
         mmap_location="./process_parameters/train_data.mmap",
         index_location="./process_parameters/train_data_index_map.pkl",
-        target_latent_vectors_location="./process_parameters/train_latent_vectors.mmap"
+        target_latent_vectors_location="./process_parameters/train_latent_vectors.pt"
     )
     val_dataset = MachineParameterDataset(
         mmap_location="./process_parameters/val_data.mmap",
         index_location="./process_parameters/val_data_index_map.pkl",
-        target_latent_vectors_location="./process_parameters/val_latent_vectors.mmap"
+        target_latent_vectors_location="./process_parameters/val_latent_vectors.pt"
     )
 
     train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
