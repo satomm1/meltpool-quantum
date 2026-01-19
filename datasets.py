@@ -165,6 +165,18 @@ class MeltpoolDataset2(Dataset):
 
         return image
 
+    def save_split_indices(self,  split: str, save_path: str):
+        """
+        Save the indices of the dataset split to a file
+        Args
+            split: One of 'train', 'val', 'test'
+            save_path: Path to save the indices
+        """
+        for i in range(self.__len__()):
+            layer_num, idx = self.get_layer_from_index(i)
+            with open(os.path.join(save_path, f"{split}_indices.txt"), 'a') as f:
+                f.write(f"{layer_num},{idx}\n")
+
 if __name__ == "__main__":
     meltpool_transforms = transforms.Compose([
         transforms.ToTensor(),
