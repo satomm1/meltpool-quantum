@@ -1,7 +1,12 @@
 import torch
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, Dataset
 import torch.nn as nn
 from torchvision import transforms
+from torch.utils.tensorboard import SummaryWriter
+
+import tqdm
+import numpy as np
+import pickle
 
 from typing import List, Type
 
@@ -11,14 +16,266 @@ from utils import *
 # device
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-class MeltpoolImagePredictor(nn.Module):
+PP_TO_USE = ['P', 'dX', 'dY', 'VX', 'VY', 'V', 'AX', 'AY', 'A', 'ED']  # Process parameters to use
+
+
+class MachineParameterDataset(Dataset):
     """
-    A Neural Network for predicting the next meltpool image
+    Custom Dataset for loading machine parameter sequences and their target latent vectors.
+    """
+    def __init__(self, mmap_location: str, index_location: str, target_latent_vectors_location: str, latent_dim: int = 512):
+        """
+        Args:
+            mmap_location (str): Path to the memory-mapped file containing the data.
+            index_location (str): Path to the index file specifying sequences and targets.
+        """
+        # Load the index_location with pickle
+        self.index_map = pickle.load(open(index_location, "rb"))
+        self.num_samples = len(self.index_map)
+
+        # Load the process parameter memory map
+        mmap_shape = (self.num_samples*50, len(PP_TO_USE))  # Assuming each sequence has 50 time steps
+        self.X = np.memmap(mmap_location, dtype=np.float32, mode="r", shape=mmap_shape)
+
+        latent_shape = (self.num_samples, latent_dim)
+        self.target_latent_vectors = np.memmap(target_latent_vectors_location, dtype=np.float32, mode="r", shape=latent_shape)
+
+    def __len__(self):
+        # Return the total number of samples
+        return self.num_samples
+
+    def __getitem__(self, idx):
+        # Get the sequence indices and target index from the index map
+        # layer_num, image_num, row_num = self.index_map[idx]
+        # pp = self.X[row_num:row_num + 50]  # Sequence of 50 time steps
+        pp_indx, target_indx = self.index_map[idx]
+        pp = self.X[pp_indx:pp_indx + 50]  # Sequence of 50 time steps
+        target = self.target_latent_vectors[target_indx]
+
+        # Convert to torch tensors
+        pp = torch.tensor(pp, dtype=torch.float32)
+        target = torch.tensor(target, dtype=torch.float32)
+
+        return pp, target
+
+
+class MeltpoolLSTM(nn.Module):
+    """
+    A LSTM network for predicting the next meltpool image
     Configurable to use either all classical inputs or a hybrid quantum-classical approach.
     """
 
-    def __init__(self, input_size: int, use_quantum: bool = False):
-        super().__init__()
-        self.input_size = input_size
-        self.use_quantum = use_quantum
+    def __init__(self, num_parameters, latent_dim, lstm_hidden_size=256, lstm_num_layers=2, dropout_prob=0.2):
+        """
+        Args:
+            num_parameters (int): The number of features in the input sequence (e.g., 5 machine parameters).
+            latent_dim (int): The dimension of the target 1D latent vector (e.g., 512).
+            lstm_hidden_size (int): The number of features in the LSTM hidden state.
+            lstm_num_layers (int): The number of stacked LSTM layers.
+            dropout_prob (float): Dropout probability for regularization.
+        """
+        super(MeltpoolLSTM, self).__init__()
 
+        self.num_parameters = num_parameters
+        self.latent_dim = latent_dim
+        self.lstm_hidden_size = lstm_hidden_size
+        self.lstm_num_layers = lstm_num_layers
+
+        # The LSTM layer processes the input sequence.
+        # batch_first=True means the input tensors will have shape (batch, seq, feature)
+        self.lstm = nn.LSTM(
+            input_size=num_parameters,
+            hidden_size=lstm_hidden_size,
+            num_layers=lstm_num_layers,
+            batch_first=True,  # This is crucial for easier data handling!
+            dropout=dropout_prob if lstm_num_layers > 1 else 0  # Dropout is only applied between LSTM layers
+        )
+
+        # Don't need to initialize parameters randomly manually since nn.LSTM already initializes them
+
+        # A dropout layer for regularization before the final prediction
+        self.dropout = nn.Dropout(dropout_prob)
+
+        # The final fully-connected layer that maps the LSTM's output
+        # to the desired latent vector dimension.
+        self.regressor_head = nn.Linear(lstm_hidden_size, latent_dim)
+
+    def forward(self, x):
+        """
+        The forward pass of the model.
+        Args:
+            x (torch.Tensor): The input tensor of shape (batch_size, lookback_window, num_parameters).
+
+        Returns:
+            torch.Tensor: The predicted latent vector of shape (batch_size, latent_dim).
+        """
+        # The LSTM returns:
+        # 1. output: The sequence of hidden states for each time step.
+        # 2. (h_n, c_n): The final hidden and cell states.
+        # We only need the final hidden state to summarize the sequence.
+        # h_n shape: (num_layers, batch_size, lstm_hidden_size)
+        _, (h_n, c_n) = self.lstm(x)
+
+        # We take the hidden state from the last layer.
+        # h_n[-1] gives us a tensor of shape (batch_size, lstm_hidden_size)
+        last_hidden_state = h_n[-1]
+
+        # Apply dropout for regularization
+        last_hidden_state = self.dropout(last_hidden_state)
+
+        # Pass the summarized sequence information through the final regressor head
+        predicted_latent_vector = self.regressor_head(last_hidden_state)
+
+        return predicted_latent_vector
+
+def train_LSTM(model, criterion, optimizer, train_loader, val_loader, num_epochs=10,
+                      start_from_checkpoint=False,
+                      checkpoint_path="checkpoints/lstm_checkpoint.pth",
+                      best_model_path="models/lstm_best.pth",
+                      log_dir="runs/lstm_experiment"):
+
+    # Initialize TensorBoard writer
+    writer = SummaryWriter(log_dir)
+
+    start_epoch = 0
+    best_val_loss = float('inf')
+    history = {'train_loss': [], 'val_loss': []}
+
+    # Load from checkpoint if specified
+    if start_from_checkpoint:
+        try:
+            # Load the checkpoint and restore model and optimizer states
+            checkpoint = torch.load(checkpoint_path, map_location='cpu')
+            model.load_state_dict(checkpoint['model_state_dict'])
+            optimizer.load_state_dict(checkpoint['optimizer_state_dict'])
+            start_epoch = checkpoint['epoch'] + 1
+            best_val_loss = checkpoint['best_val_loss']
+            history = checkpoint['history']
+
+            # Make sure model/optimizer on correct device
+            model.to(DEVICE)  # Ensure model is on the correct device
+            for state in optimizer.state.values():
+                for k, v in state.items():
+                    if isinstance(v, torch.Tensor):
+                        if k != 'step':
+                            state[k] = v.to(DEVICE)
+
+            print(f"Resumed training from checkpoint at epoch {start_epoch}.")
+        except Exception as e:
+            print("\033[91mError loading checkpoint:", e)
+            print("Starting training from scratch.\033[0m")
+
+    # Main Training Loop
+    for epoch in range(start_epoch, num_epochs):
+        print(f"\n--- Epoch {epoch+1}/{num_epochs} ---")
+
+        # Train Phase
+        model.train()
+        train_loss = 0.0
+        for batch in tqdm.tqdm(train_loader, desc=f"Train Epoch {epoch+1}/{num_epochs}"):
+            pp, target = batch
+            pp = pp.to(DEVICE)
+            target = target.to(DEVICE)
+            optimizer.zero_grad()
+            outputs = model(pp)
+            loss = criterion(outputs, target)
+            loss.backward()
+            optimizer.step()
+            train_loss += loss.item()
+
+        # Validation Phase
+        model.eval()
+        val_loss = 0.0
+        with torch.no_grad():
+            for batch in tqdm.tqdm(val_loader, desc=f"Validation Epoch {epoch+1}/{num_epochs}"):
+                pp, target = batch
+                outputs = model(pp)
+                loss = criterion(outputs, target)
+                val_loss += loss.item()
+
+        # Logging
+        avg_train_loss = train_loss / len(train_loader)
+        avg_val_loss = val_loss / len(val_loader)
+
+        # Append to history
+        history['train_loss'].append(avg_train_loss)
+        history['val_loss'].append(avg_val_loss)
+
+        # TensorBoard logging
+        writer.add_scalar('Loss/train', avg_train_loss, epoch)
+        writer.add_scalar('Loss/validation', avg_val_loss, epoch)
+
+        print(f"Training Loss: {avg_train_loss:.4f} | Validation Loss: {avg_val_loss:.4f}")
+
+        # Save model if validation loss improved
+        if avg_val_loss < best_val_loss:
+            best_val_loss = avg_val_loss
+            save_model(model, best_model_path)
+            print(f"Model saved with validation loss: {best_val_loss:.4f}")
+
+        # Save a checkpoint for resuming
+        checkpoint = {
+            'epoch': epoch,
+            'model_state_dict': model.state_dict(),
+            'optimizer_state_dict': optimizer.state_dict(),
+            'best_val_loss': best_val_loss,
+            'history': history
+        }
+        torch.save(checkpoint, checkpoint_path)
+        print(f"Checkpoint saved at epoch {epoch+1}.")
+
+    print("\n--- Training Complete ---")
+    writer.close()
+    return model
+
+if __name__ == "__main__":
+    # Hyperparameters
+    num_parameters = len(PP_TO_USE)  # Number of process parameters used
+    latent_dim = 512  # Dimension of the target latent vector
+    lstm_hidden_size = 256
+    lstm_num_layers = 2
+    dropout_prob = 0.2
+    batch_size = 32
+    num_epochs = 20
+    learning_rate = 0.001
+
+    # Create datasets and dataloaders
+    train_dataset = MachineParameterDataset(
+        mmap_location="./process_parameters/train_data.mmap",
+        index_location="./process_parameters/train_data_index_map.pkl",
+        target_latent_vectors_location="./process_parameters/train_latent_vectors.mmap"
+    )
+    val_dataset = MachineParameterDataset(
+        mmap_location="./process_parameters/val_data.mmap",
+        index_location="./process_parameters/val_data_index_map.pkl",
+        target_latent_vectors_location="./process_parameters/val_latent_vectors.mmap"
+    )
+
+    train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
+    val_loader = DataLoader(val_dataset, batch_size=batch_size, shuffle=False)
+
+    # Initialize model, loss function, and optimizer
+    model = MeltpoolLSTM(
+        num_parameters=num_parameters,
+        latent_dim=latent_dim,
+        lstm_hidden_size=lstm_hidden_size,
+        lstm_num_layers=lstm_num_layers,
+        dropout_prob=dropout_prob
+    ).to(DEVICE)
+
+    criterion = nn.MSELoss()
+    optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate)
+
+    # Train the model
+    trained_model = train_LSTM(
+        model=model,
+        criterion=criterion,
+        optimizer=optimizer,
+        train_loader=train_loader,
+        val_loader=val_loader,
+        num_epochs=num_epochs,
+        start_from_checkpoint=False,
+        checkpoint_path="checkpoints/lstm_checkpoint.pth",
+        best_model_path="models/lstm_best.pth",
+        log_dir="runs/lstm_experiment"
+    )
