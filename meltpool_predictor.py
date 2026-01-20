@@ -47,13 +47,14 @@ class MachineParameterDataset(Dataset):
         # Get the sequence indices and target index from the index map
         # layer_num, image_num, row_num = self.index_map[idx]
         # pp = self.X[row_num:row_num + 50]  # Sequence of 50 time steps
-        pp_indx, target_indx = self.index_map[idx]
-        pp = self.X[pp_indx:pp_indx + 50]  # Sequence of 50 time steps
-        target = self.target_latent_vectors[target_indx]
+        # pp_indx, target_indx = self.index_map[idx]
+        # pp = self.X[pp_indx:pp_indx + 50]  # Sequence of 50 time steps
+        pp = self.X[idx*50:(idx+1)*50]  # Sequence of 50 time steps
+        target = self.target_latent_vectors[idx]
 
         # Convert to torch tensors
         pp = torch.tensor(pp, dtype=torch.float32)
-        target = torch.tensor(target, dtype=torch.float32)
+        # target = torch.tensor(target, dtype=torch.float32)
 
         return pp, target
 
@@ -249,7 +250,6 @@ if __name__ == "__main__":
         index_location="./process_parameters/val_data_index_map.pkl",
         target_latent_vectors_location="./process_parameters/val_latent_vectors.pt"
     )
-
     train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
     val_loader = DataLoader(val_dataset, batch_size=batch_size, shuffle=False)
 
