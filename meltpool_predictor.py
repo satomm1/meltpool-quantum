@@ -242,8 +242,8 @@ def display_reconstructed_meltpools(model, decoder, data_loader):
             outputs = model(pp)
 
             # Decode the latent vectors back to images
-            reconstructed_images = decoder(outputs)
-            target_images = decoder(target)
+            reconstructed_images = decoder.decode(outputs)
+            target_images = decoder.decode(target)
 
             # Plot a few examples
             for i in range(min(5, pp.size(0))):
@@ -299,7 +299,7 @@ if __name__ == "__main__":
     optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate)
 
     # Train the model
-    trained_model = train_LSTM(
+    train_LSTM(
         model=model,
         criterion=criterion,
         optimizer=optimizer,
@@ -327,4 +327,4 @@ if __name__ == "__main__":
     load_model(decoder, "models/autoencoder_best_BCE512.pth")
 
     # Display reconstructed meltpool images
-    display_reconstructed_meltpools(trained_model, decoder, test_loader)
+    display_reconstructed_meltpools(model, decoder, test_loader)
