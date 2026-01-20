@@ -189,6 +189,8 @@ def train_LSTM(model, criterion, optimizer, train_loader, val_loader, num_epochs
         with torch.no_grad():
             for batch in tqdm.tqdm(val_loader, desc=f"Validation Epoch {epoch+1}/{num_epochs}"):
                 pp, target = batch
+                pp = pp.to(DEVICE)
+                target = target.to(DEVICE)
                 outputs = model(pp)
                 loss = criterion(outputs, target)
                 val_loss += loss.item()
