@@ -348,6 +348,11 @@ def save_latent_vectors(model, subset, split: str, save_path: str):
     model.eval()
     with torch.no_grad():
         for i in tqdm.tqdm(range(len(indices)), desc=f"Encoding {split} set"):
+            layer, img_num = dataset.get_layer_from_index(indices[i])
+            if layer == 1 or layer == 5:
+                # Skip layer 1 since no process parameters and layer 5 since no meltpool images
+                continue
+
             image = dataset.__getitem__(indices[i])
             image = image.to(DEVICE).unsqueeze(0)  # Add batch dimension
             latent_vector = model.encode(image)

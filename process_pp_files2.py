@@ -111,8 +111,8 @@ class PP_Processor2:
             for line in f:
                 layer_num, image_num = map(int, line.strip().split(','))
 
-                if layer_num == 1:
-                    continue  # Skip layer 1 since no PP data
+                if layer_num == 1 or layer_num == 5:
+                    continue  # Skip layer 1 since no PP data and layer 5 since no meltpool images
 
                 if layer_num != prev_layer_num:
                     prev_layer_num = layer_num
@@ -171,8 +171,8 @@ class PP_Processor2:
             for line in f:
                 layer_num, image_num = map(int, line.strip().split(','))
 
-                if layer_num == 1:
-                    continue  # Skip layer 1 since no PP data
+                if layer_num == 1 or layer_num == 5:
+                    continue  # Skip layer 1 since no PP data and layer 5 since no meltpool images
 
                 if layer_num != prev_layer_num:
                     prev_layer_num = layer_num
@@ -222,8 +222,8 @@ class PP_Processor2:
             for line in f:
                 layer_num, image_num = map(int, line.strip().split(','))
 
-                if layer_num == 1:
-                    continue  # Skip layer 1 since no PP data
+                if layer_num == 1 or layer_num == 5:
+                    continue  # Skip layer 1 since no PP data and layer 5 since no meltpool images
 
                 if layer_num != prev_layer_num:
                     prev_layer_num = layer_num
