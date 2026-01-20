@@ -124,7 +124,7 @@ class PP_Processor2:
                     data['dX'] = data['X'].diff().fillna(0)
                     data['dY'] = data['Y'].diff().fillna(0)
 
-                    # Ccompute the velocity components and magnitude at each time step
+                    # Compute the velocity components and magnitude at each time step
                     data['VX'] = data['dX'] / dt
                     data['VY'] = data['dY'] / dt
                     data['V'] = np.sqrt(data['VX'] ** 2 + data['VY'] ** 2)
@@ -141,7 +141,7 @@ class PP_Processor2:
                     # Get the index of the triggered row for this image number
                     triggered_indices = data.index[data['T'] > 0].tolist()
 
-                idx = triggered_indices[image_num - 1]  # Image numbering starts from 1
+                idx = triggered_indices[image_num]
                 # Get the data row and previous 49 rows for a total of 50 rows
                 row_data = data.iloc[max(0, idx-49):idx+1]
                 row_data = row_data[PP_TO_USE]
@@ -157,6 +157,11 @@ class PP_Processor2:
                 self.train_data_index_map.append((layer_num, image_num, row_num))
 
         self.train_mmap.flush()
+
+        # Now save the min and max values after processing train set so they
+        # can be recovered later (e.g., during model inference)
+        with open(os.path.join(self.data_processed_directory, 'pp_min_max_values.pkl'), 'wb') as f:
+            pickle.dump({'min_values': self.min_values, 'max_values': self.max_values}, f)
 
         # Now process val set:
         prev_layer_num = None
@@ -196,7 +201,7 @@ class PP_Processor2:
                     # Get the index of the triggered row for this image number
                     triggered_indices = data.index[data['T'] > 0].tolist()
 
-                idx = triggered_indices[image_num - 1]  # Image numbering starts from 1
+                idx = triggered_indices[image_num]  # Image numbering starts from 1
                 # Get the data row and previous 49 rows for a total of 50 rows
                 row_data = data.iloc[max(0, idx-49):idx+1]
                 row_data = row_data[PP_TO_USE]
@@ -247,7 +252,7 @@ class PP_Processor2:
                     # Get the index of the triggered row for this image number
                     triggered_indices = data.index[data['T'] > 0].tolist()
 
-                idx = triggered_indices[image_num - 1]  # Image numbering starts from 1
+                idx = triggered_indices[image_num]
                 # Get the data row and previous 49 rows for a total of 50 rows
                 row_data = data.iloc[max(0, idx - 49):idx + 1]
                 row_data = row_data[PP_TO_USE]
