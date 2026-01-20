@@ -7,10 +7,12 @@ from torch.utils.tensorboard import SummaryWriter
 import tqdm
 import numpy as np
 import pickle
+import matplotlib.pyplot as plt
 
 from typing import List, Type
 
 from datasets import MeltpoolDataset
+from unet import ConvAutoencoder
 from utils import *
 
 # device
@@ -230,6 +232,34 @@ def train_LSTM(model, criterion, optimizer, train_loader, val_loader, num_epochs
     writer.close()
     return model
 
+def display_reconstructed_meltpools(model, decoder, data_loader):
+    model.eval()
+    with torch.no_grad():
+        for batch in data_loader:
+            pp, target = batch
+            pp = pp.to(DEVICE)
+            target = target.to(DEVICE)
+            outputs = model(pp)
+
+            # Decode the latent vectors back to images
+            reconstructed_images = decoder(outputs)
+            target_images = decoder(target)
+
+            # Plot a few examples
+            for i in range(min(5, pp.size(0))):
+                plt.figure(figsize=(8, 4))
+                plt.subplot(1, 2, 1)
+                plt.title("Reconstructed Meltpool")
+                plt.imshow(reconstructed_images[i].cpu().numpy().squeeze(), cmap='gray')
+                plt.subplot(1, 2, 2)
+                plt.title("Target Meltpool")
+                plt.imshow(target_images[i].cpu().numpy().squeeze(), cmap='gray')
+                plt.show()
+
+                user_input = input("Press Enter to continue to the next example or 'q' to quit: ")
+                if user_input.lower() == 'q':
+                    return
+
 if __name__ == "__main__":
     # Hyperparameters
     num_parameters = len(PP_TO_USE)  # Number of process parameters used
@@ -254,6 +284,7 @@ if __name__ == "__main__":
     )
     train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
     val_loader = DataLoader(val_dataset, batch_size=batch_size, shuffle=False)
+
 
     # Initialize model, loss function, and optimizer
     model = MeltpoolLSTM(
@@ -280,3 +311,20 @@ if __name__ == "__main__":
         best_model_path="models/lstm_best.pth",
         log_dir="runs/lstm_experiment"
     )
+
+    # Get test dataset/dataloader
+    test_dataset = MachineParameterDataset(
+        mmap_location="./process_parameters/test_data.mmap",
+        index_location="./process_parameters/test_data_index_map.pkl",
+        target_latent_vectors_location="./process_parameters/test_latent_vectors.pt"
+    )
+    test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=False)
+
+    # Load the trained model for evaluation
+    load_model(model, "models/lstm_best.pth")
+    # Load the pre-trained decoder
+    decoder = ConvAutoencoder(latent_dim=latent_dim).to(DEVICE)
+    load_model(decoder, "models/autoencoder_best_BCE512.pth")
+
+    # Display reconstructed meltpool images
+    display_reconstructed_meltpools(trained_model, decoder, test_loader)

@@ -156,6 +156,9 @@ class ConvAutoencoder(nn.Module):
     def encode(self, x):
         return self.encoder(x)
 
+    def decode(self, latent):
+        return self.decoder(latent)
+
 def train_autoencoder(model, criterion, optimizer, train_loader, val_loader, num_epochs=10,
                       start_from_checkpoint=False,
                       checkpoint_path="checkpoints/autoencoder_checkpoint.pth",
