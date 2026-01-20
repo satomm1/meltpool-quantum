@@ -32,7 +32,8 @@ class MachineParameterDataset(Dataset):
             index_location (str): Path to the index file specifying sequences and targets.
         """
         # Load the index_location with pickle
-        self.index_map = pickle.load(open(index_location, "rb"))
+        with open(index_location, "rb") as f:
+            self.index_map = pickle.load(f)
         self.num_samples = len(self.index_map)
 
         # Load the process parameter memory map
