@@ -434,7 +434,7 @@ if __name__ == "__main__":
     test_autoencoder(model, criterion, test_loader, visualize=True)
 
     # Save the latent vectors
-    save_latent_vectors(model, train_dataset, "train", "process_parameter")
-    save_latent_vectors(model, val_dataset, "val", "process_parameter")
-    save_latent_vectors(model, test_dataset, "test", "process_parameter")
+    save_latent_vectors(model, train_dataset, "train", "process_parameters")
+    save_latent_vectors(model, val_dataset, "val", "process_parameters")
+    save_latent_vectors(model, test_dataset, "test", "process_parameters")
 
