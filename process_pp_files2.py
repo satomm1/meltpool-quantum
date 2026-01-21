@@ -2,6 +2,7 @@ import numpy as np
 import pandas as pd
 import pickle
 import os
+import matplotlib.pyplot as plt
 
 dt = 0.00001  # Time step between each point in seconds, i.e., 10 microseconds
 PP_TO_USE = ['P', 'dX', 'dY', 'VX', 'VY', 'V', 'AX', 'AY', 'A', 'ED']  # Process parameters to use
@@ -36,6 +37,14 @@ class PP_Processor2:
         train_size = sum(1 for line in open(self.train_file))
         val_size = sum(1 for line in open(self.val_file))
         test_size = sum(1 for line in open(self.test_file))
+
+        # Ensure user wants to do this because the following will overwrite existing memmaps
+        print(f"Preparing to create memmaps for train/val/test sets with sizes:")
+        user_input = input("Are you sure you want to overwrite existing memmaps? (y/n): ")
+        if user_input.lower() != 'y':
+            print("Operation cancelled by user.")
+            exit(0)
+        print("Creating memmaps...")
 
         self.train_mmap = np.memmap(filename=os.path.join(self.data_processed_directory, 'train_data.mmap'),
                                       mode='w+',
@@ -131,12 +140,17 @@ class PP_Processor2:
 
                     # Compute the acceleration at each time step
                     data['AX'] = data['VX'].diff().fillna(0) / dt
+                    data['AX'] = data['AX'].clip(lower=-1E6, upper=1E6)  # Clip AX values to [-1E6, 1E6]
                     data['AY'] = data['VY'].diff().fillna(0) / dt
+                    data['AY'] = data['AY'].clip(lower=-1E6, upper=1E6)  # Clip AY values to [-1E6, 1E6]
                     data['A'] = np.sqrt(data['AX'] ** 2 + data['AY'] ** 2)
+                    data['A'] = data['A'].clip(upper=1.5E6)  # Clip A values to [0, 1.5E6]
 
                     # Compute the energy density at each time step (P/V)
                     data['ED'] = data['P'] / data['V'].replace(0, np.nan)  # Avoid division by zero
                     data['ED'] = data['ED'].fillna(0)  # Replace NaN values with 0
+                    # Clip ED values to [0, 0.65]
+                    data['ED'] = data['ED'].clip(upper=0.65)
 
                     # Get the index of the triggered row for this image number
                     triggered_indices = data.index[data['T'] > 0].tolist()
@@ -461,9 +475,81 @@ class PP_Processor2:
         with open(os.path.join(self.data_processed_directory, 'test_data_index_map.pkl'), 'wb') as f:
             pickle.dump(self.test_data_index_map, f)
 
+class PP_analyzer:
+
+    def __init__(self, file_to_process, indices_file, pp_min_max_file):
+        """
+        Initialize the PP_Analyzer with the file to process and min/max values file.
+
+        Args:
+            file_to_process: Path to the PP file to analyze (str)
+            pp_min_max_file: Path to the pickle file containing min/max values (str)
+        """
+        index_size = sum(1 for line in open(indices_file))
+
+        num_data = index_size*50  # Each image has 50 rows of data
+        self.data_map = np.memmap(filename=file_to_process,
+                                    mode='r',
+                                    dtype='float32',
+                                    shape=(num_data, len(PP_TO_USE)))
+
+        with open(pp_min_max_file, 'rb') as f:
+            min_max_data = pickle.load(f)
+            self.min_values = min_max_data['min_values']
+            self.max_values = min_max_data['max_values']
+
+    def analyze_min_max_denormalized(self):
+        """
+        Analyze the min and max values of the denormalized data.
+        """
+        for param_idx, param in enumerate(PP_TO_USE):
+            min_val = self.min_values[param]
+            max_val = self.max_values[param]
+            denormalized_data = self.data_map[:, param_idx] * (max_val - min_val) + min_val
+            print(f"Parameter: {param}")
+            print(f"   Min: {denormalized_data.min()}")
+            print(f"   Max: {denormalized_data.max()}")
+            print(f"   Mean: {denormalized_data.mean()}")
+            print(f"   Std Dev: {denormalized_data.std()}")
+            print()
+
+            if param == "A":
+                # Clip max ED to 0.65
+                denormalized_data = np.clip(denormalized_data, 0, 1.5E6)
+
+                plt.figure(figsize=(10, 6))
+                plt.hist(denormalized_data, bins=100, alpha=0.75, color='green', edgecolor='black')
+                plt.title(f"Denormalized Distribution of {param}")
+                plt.xlabel(f"{param}")
+                plt.ylabel("Frequency")
+                plt.grid(True)
+                plt.show()
+
+    def plot(self):
+        """
+        Show distribution of data to identify possible outliers
+        """
+        for param_idx, param in enumerate(PP_TO_USE):
+            data_column = self.data_map[:, param_idx]
+            plt.figure(figsize=(10, 6))
+            plt.hist(data_column, bins=100, alpha=0.75, color='blue', edgecolor='black')
+            plt.title(f"Distribution of {param}")
+            plt.xlabel(f"{param} (normalized)")
+            plt.ylabel("Frequency")
+            plt.grid(True)
+            plt.show()
+
+
+
 
 if __name__ == "__main__":
     processor = PP_Processor2(pp_directory="./process_parameters/XYPT_commands")
     processor.process_all_pp_files2()
-    # processor.compute_mean_std_pp_values()
-    # processor.process_all_pp_files()
+
+    # analyzer = PP_analyzer(
+    #     file_to_process="./process_parameters/val_data.mmap",
+    #     indices_file="./process_parameters/val_indices.txt",
+    #     pp_min_max_file="./process_parameters/pp_min_max_values.pkl"
+    # )
+    # # analyzer.plot()
+    # analyzer.analyze_min_max_denormalized()
