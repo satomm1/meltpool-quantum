@@ -205,12 +205,17 @@ class PP_Processor2:
 
                     # Compute the acceleration at each time step
                     data['AX'] = data['VX'].diff().fillna(0) / dt
+                    data['AX'] = data['AX'].clip(lower=-1E6, upper=1E6)  # Clip AX values to [-1E6, 1E6]
                     data['AY'] = data['VY'].diff().fillna(0) / dt
+                    data['AY'] = data['AY'].clip(lower=-1E6, upper=1E6)  # Clip AY values to [-1E6, 1E6]
                     data['A'] = np.sqrt(data['AX'] ** 2 + data['AY'] ** 2)
+                    data['A'] = data['A'].clip(upper=1.5E6)  # Clip A values to [0, 1.5E6]
 
                     # Compute the energy density at each time step (P/V)
                     data['ED'] = data['P'] / data['V'].replace(0, np.nan)  # Avoid division by zero
                     data['ED'] = data['ED'].fillna(0)  # Replace NaN values with 0
+                    # Clip ED values to [0, 0.65]
+                    data['ED'] = data['ED'].clip(upper=0.65)
 
                     # Get the index of the triggered row for this image number
                     triggered_indices = data.index[data['T'] > 0].tolist()
@@ -256,12 +261,17 @@ class PP_Processor2:
 
                     # Compute the acceleration at each time step
                     data['AX'] = data['VX'].diff().fillna(0) / dt
+                    data['AX'] = data['AX'].clip(lower=-1E6, upper=1E6)  # Clip AX values to [-1E6, 1E6]
                     data['AY'] = data['VY'].diff().fillna(0) / dt
+                    data['AY'] = data['AY'].clip(lower=-1E6, upper=1E6)  # Clip AY values to [-1E6, 1E6]
                     data['A'] = np.sqrt(data['AX'] ** 2 + data['AY'] ** 2)
+                    data['A'] = data['A'].clip(upper=1.5E6)  # Clip A values to [0, 1.5E6]
 
                     # Compute the energy density at each time step (P/V)
                     data['ED'] = data['P'] / data['V'].replace(0, np.nan)  # Avoid division by zero
                     data['ED'] = data['ED'].fillna(0)  # Replace NaN values with 0
+                    # Clip ED values to [0, 0.65]
+                    data['ED'] = data['ED'].clip(upper=0.65)
 
                     # Get the index of the triggered row for this image number
                     triggered_indices = data.index[data['T'] > 0].tolist()
