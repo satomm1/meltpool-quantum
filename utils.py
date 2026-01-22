@@ -2,6 +2,11 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+import numpy as np
+import pandas as pd
+
+dt = 0.00001  # Time step between each point in seconds, i.e., 10 microseconds
+
 def save_model(model: nn.Module, path: str):
     torch.save(model.state_dict(), path)
     print(f"Model {model.__class__.__name__} saved to {path}")
@@ -60,3 +65,42 @@ class Up(nn.Module):
 
         x = torch.cat([x2, x1], dim=1)
         return self.conv(x)
+
+def compute_all_pp(data):
+    """
+    Compute all relevant process parameters and the triggered indices
+
+    Args:
+        data:  a pd dataframe containing the XYPT data
+
+    Returns:
+        data:  a pd dataframe containing the computed process parameters
+        triggered_indices:  a list of indices where the laser is triggered
+    """
+    # Compute the position change
+    data['dX'] = data['X'].diff().fillna(0)
+    data['dY'] = data['Y'].diff().fillna(0)
+
+    # Compute the velocity components and magnitude at each time step
+    data['VX'] = data['dX'] / dt
+    data['VY'] = data['dY'] / dt
+    data['V'] = np.sqrt(data['VX'] ** 2 + data['VY'] ** 2)
+
+    # Compute the acceleration at each time step
+    data['AX'] = data['VX'].diff().fillna(0) / dt
+    data['AX'] = data['AX'].clip(lower=-1E6, upper=1E6)  # Clip AX values to [-1E6, 1E6]
+    data['AY'] = data['VY'].diff().fillna(0) / dt
+    data['AY'] = data['AY'].clip(lower=-1E6, upper=1E6)  # Clip AY values to [-1E6, 1E6]
+    data['A'] = np.sqrt(data['AX'] ** 2 + data['AY'] ** 2)
+    data['A'] = data['A'].clip(upper=1.5E6)  # Clip A values to [0, 1.5E6]
+
+    # Compute the energy density at each time step (P/V)
+    data['ED'] = data['P'] / data['V'].replace(0, np.nan)  # Avoid division by zero
+    data['ED'] = data['ED'].fillna(0)  # Replace NaN values with 0
+    # Clip ED values to [0, 0.65]
+    data['ED'] = data['ED'].clip(upper=0.65)
+
+    # Get the index of the triggered row for this image number
+    triggered_indices = data.index[data['T'] > 0].tolist()
+
+    return data, triggered_indices
