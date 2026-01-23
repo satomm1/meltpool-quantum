@@ -53,9 +53,14 @@ class PPEncoder2:
 
         # The files specifying train/val/test splits
         # Each row contains: layer_number, image_number
-        self.train_file = "./process_parameters/train_indices.txt"
-        self.val_file = "./process_parameters/val_indices.txt"
-        self.test_file = "./process_parameters/test_indices.txt"
+        self.full_train_file = "./process_parameters/train_indices.txt"
+        self.full_val_file = "./process_parameters/val_indices.txt"
+        self.full_test_file = "./process_parameters/test_indices.txt"
+
+        self.train_file = "./process_parameters/train_indices_subset.txt"
+        self.val_file = "./process_parameters/val_indices_subset.txt"
+        self.test_file = "./process_parameters/test_indices_subset.txt"
+        self.get_subsets_of_data(percent=0.2)
 
         # Size of dataset = number of rows in the files
         self.train_size = sum(1 for line in open(self.train_file))
@@ -70,27 +75,41 @@ class PPEncoder2:
             exit(0)
         print("Creating memmaps...")
 
+        # Check if existing encoding status file exists
+        if os.path.exists(os.path.join(self.data_processed_directory, 'encoding_status.pkl')):
+            mode = 'r+'  # Resume existing memmaps
+        else:
+            mode = 'w+'  # Create new memmaps
+
         # Create memmaps for quantum train/val/test datasets
-        self.train_mmap = np.memmap(filename=os.path.join(self.data_processed_directory, 'train_data_quantum.mmap'),
-                                    mode='w+',
+        self.train_mmap = np.memmap(filename=os.path.join(self.data_processed_directory, 'train_data_quantum_subset.mmap'),
+                                    mode=mode,
                                     dtype='float32',
                                     shape=(self.train_size * 50, num_qubits*3))
-        self.val_mmap = np.memmap(filename=os.path.join(self.data_processed_directory, 'val_data_quantum.mmap'),
-                                  mode='w+',
+        self.val_mmap = np.memmap(filename=os.path.join(self.data_processed_directory, 'val_data_quantum_subset.mmap'),
+                                  mode=mode,
                                   dtype='float32',
                                   shape=(self.val_size * 50, num_qubits*3))
-        self.test_mmap = np.memmap(filename=os.path.join(self.data_processed_directory, 'test_data_quantum.mmap'),
-                                   mode='w+',
+        self.test_mmap = np.memmap(filename=os.path.join(self.data_processed_directory, 'test_data_quantum_subset.mmap'),
+                                   mode=mode,
                                    dtype='float32',
                                    shape=(self.test_size * 50, num_qubits*3))
 
         # Compute mean and std dev for each process parameter across all training files
         # (Requires the processing from process_pp_files2.py to have already been completed)
-        self.compute_mean_std(self.train_size)
+        if not os.path.exists(os.path.join(self.data_processed_directory, 'pp_mean_std_values.pkl')):
+            full_train_size = sum(1 for line in open(self.full_train_file))
+            self.compute_mean_std(full_train_size)
+        else:
+            # Load existing mean and std dev values
+            with open(os.path.join(self.data_processed_directory, 'pp_mean_std_values.pkl'), 'rb') as f:
+                mean_std_data = pickle.load(f)
+                self.mean_values = mean_std_data['mean_values']
+                self.std_values = mean_std_data['std_values']
 
         # Initialize the circuit
         self.num_qubits = num_qubits
-        self.circuit = QuantumCircuit(num_qubits)
+        self.circuit = QuantumCircuit(self.num_qubits)
         self.bc = None  # Placeholder for the bound circuit
 
         self.alpha = alpha
@@ -123,6 +142,52 @@ class PPEncoder2:
         for i in range(self.num_qubits):
             self.circuit.ry(theta[i], i)
             self.circuit.rz(phi[i], i)
+
+    def get_subsets_of_data(self, percent=0.2):
+        """
+        Since time to encode will be long for this dataset, use a smaller subset for testing.
+
+        Args:
+            percent: Percentage of data to use for subset (float)
+
+        Returns:
+            None
+        """
+        original_train_size = sum(1 for line in open(self.full_train_file))
+        original_val_size = sum(1 for line in open(self.full_val_file))
+        original_test_size = sum(1 for line in open(self.full_test_file))
+
+        subset_train_size = int(original_train_size * percent)
+        subset_val_size = int(original_val_size * percent)
+        subset_test_size = int(original_test_size * percent)
+
+        # For reproducibility
+        np.random.seed(14651)
+
+        # Create subset train file
+        # Randomly select subset_train_size lines from full_train_file
+        with open(self.full_train_file, 'r') as f:
+            lines = f.readlines()
+        selected_lines = np.random.choice(lines, size=subset_train_size, replace=False)
+        selected_lines = sorted(selected_lines, key=lambda x: (int(x.split(',')[0]), int(x.split(',')[1])))  # Sort the lines
+        with open(self.train_file, 'w') as f:
+            f.writelines(selected_lines)
+
+        # Create subset val file
+        with open(self.full_val_file, 'r') as f:
+            lines = f.readlines()
+        selected_lines = np.random.choice(lines, size=subset_val_size, replace=False)
+        selected_lines = sorted(selected_lines, key=lambda x: (int(x.split(',')[0]), int(x.split(',')[1])))  # Sort the lines
+        with open(self.val_file, 'w') as f:
+            f.writelines(selected_lines)
+
+        # Create subset test file
+        with open(self.full_test_file, 'r') as f:
+            lines = f.readlines()
+        selected_lines = np.random.choice(lines, size=subset_test_size, replace=False)
+        selected_lines = sorted(selected_lines, key=lambda x: (int(x.split(',')[0]), int(x.split(',')[1])))  # Sort the lines
+        with open(self.test_file, 'w') as f:
+            f.writelines(selected_lines)
 
     def add_parameterized_rotations(self):
         """
@@ -274,17 +339,38 @@ class PPEncoder2:
         Returns:
             None
         """
+        # Keep track of how far we have processed, that way if we need to resume we don't have
+        # to start from scratch
+        # First check if we have saved the status already
+        if os.path.exists(os.path.join(self.data_processed_directory, 'encoding_status.pkl')):
+            with open(os.path.join(self.data_processed_directory, 'encoding_status.pkl'), 'rb') as f:
+                status_data = pickle.load(f)
+                train_lines_processed = status_data.get('train_lines_processed', 0)
+                val_lines_processed = status_data.get('val_lines_processed', 0)
+                test_lines_processed = status_data.get('test_lines_processed', 0)
+        else:
+            train_lines_processed = 0
+            val_lines_processed = 0
+            test_lines_processed = 0
+
         prev_layer_num = None
         data = None
         triggered_indexes = None
         train_set_current_index = 0
-        num_lines_processed = 0
         with open(self.train_file, 'r') as f:
-            prev_time = time.time()
-            for line in f:
-                if num_lines_processed % 20 == 0:
-                    print(f"Processed: {num_lines_processed}/{self.train_size}")
-                num_lines_processed += 1
+            for num_lines_processed, line in enumerate(tqdm.tqdm(f, total=self.train_size, desc="Processing train set", unit="line"), start=1):
+
+                if num_lines_processed <= train_lines_processed:
+                    continue  # Skip already processed lines
+
+                # Periodically save the status
+                if num_lines_processed % 100 == 0:
+                    with open(os.path.join(self.data_processed_directory, 'encoding_status.pkl'), 'wb') as status_file:
+                        pickle.dump({
+                            'train_lines_processed': num_lines_processed,
+                            'val_lines_processed': val_lines_processed,
+                            'test_lines_processed': test_lines_processed
+                        }, status_file)
 
                 layer_num, image_num= map(int, line.strip().split(','))
 
@@ -329,7 +415,20 @@ class PPEncoder2:
         triggered_indexes = None
         val_set_current_index = 0
         with open(self.val_file, 'r') as f:
-            for line in tqdm(f):
+            for num_lines_processed, line in enumerate(tqdm.tqdm(f, total=self.val_size, desc="Processing val set", unit="line"), start=1):
+
+                if num_lines_processed <= val_lines_processed:
+                    continue  # Skip already processed lines
+
+                # Periodically save the status
+                if num_lines_processed % 100 == 0:
+                    with open(os.path.join(self.data_processed_directory, 'encoding_status.pkl'), 'wb') as status_file:
+                        pickle.dump({
+                            'train_lines_processed': self.train_size,
+                            'val_lines_processed': val_lines_processed,
+                            'test_lines_processed': test_lines_processed
+                        }, status_file)
+
                 layer_num, image_num = map(int, line.strip().split(','))
 
                 if layer_num == 1 or layer_num == 5:
@@ -375,7 +474,20 @@ class PPEncoder2:
         triggered_indexes = None
         test_set_current_index = 0
         with open(self.test_file, 'r') as f:
-            for line in f:
+            for num_lines_processed, line in enumerate(tqdm.tqdm(f, total=self.test_size, desc="Processing test set", unit="line"), start=1):
+
+                if num_lines_processed <= test_lines_processed:
+                    continue  # Skip already processed lines
+
+                # Periodically save the status
+                if num_lines_processed % 100 == 0:
+                    with open(os.path.join(self.data_processed_directory, 'encoding_status.pkl'), 'wb') as status_file:
+                        pickle.dump({
+                            'train_lines_processed': self.train_size,
+                            'val_lines_processed': self.val_size,
+                            'test_lines_processed': num_lines_processed
+                        }, status_file)
+
                 layer_num, image_num = map(int, line.strip().split(','))
 
                 if layer_num == 1 or layer_num == 5:
@@ -433,12 +545,12 @@ if __name__ == "__main__":
     # encoder.display_circuit()
     # encoder.assign_pps()
 
-    start_time = time.time()
-    for i in range(100):
-        result = encoder.run_circuit()
-    end_time = time.time()
-    print(f"Average time per circuit run: {(end_time - start_time)/100:.4f} seconds")
+    # start_time = time.time()
+    # for i in range(100):
+    #     result = encoder.run_circuit()
+    # end_time = time.time()
+    # print(f"Average time per circuit run: {(end_time - start_time)/100:.4f} seconds")
 
     # Example usage with data from CSV files
-    # encoder.encode_pps()
+    encoder.encode_pps()
 
