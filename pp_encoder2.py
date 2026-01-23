@@ -457,7 +457,7 @@ class PPEncoder2:
                     row_data[param] = 2*np.pi * np.tanh((row_data[param] - mean) / std / 3)  # 3-sigma normalization
 
                 # Encode each row in the quantum circuit and store the results in the memmap
-                quantum_row_data = np.zeros_like(row_data)
+                quantum_row_data = np.zeros((row_data.shape[0], self.num_qubits * 3))
                 for i, (_, row) in enumerate(row_data.iterrows()):
                     pp_values = row.tolist()
                     self.assign_pps(pp_values)
@@ -516,7 +516,7 @@ class PPEncoder2:
                     row_data[param] = 2 * np.pi * np.tanh((row_data[param] - mean) / std / 3)  # 3-sigma normalization
 
                 # Encode each row in the quantum circuit and store the results in the memmap
-                quantum_row_data = np.zeros_like(row_data)
+                quantum_row_data = np.zeros_like((row_data.shape[0], self.num_qubits*3))
                 for i, (_, row) in enumerate(row_data.iterrows()):
                     pp_values = row.tolist()
                     self.assign_pps(pp_values)
