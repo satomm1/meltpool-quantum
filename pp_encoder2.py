@@ -360,7 +360,7 @@ class PPEncoder2:
         with open(self.train_file, 'r') as f:
             for num_lines_processed, line in enumerate(tqdm.tqdm(f, total=self.train_size, desc="Processing train set", unit="line"), start=1):
 
-                if num_lines_processed <= train_lines_processed:
+                if num_lines_processed < train_lines_processed:
                     continue  # Skip already processed lines
 
                 # Periodically save the status
@@ -407,6 +407,7 @@ class PPEncoder2:
                     quantum_row_data[i] = result
                 self.train_mmap[train_set_current_index:train_set_current_index + row_data.shape[0], :] = quantum_row_data
                 train_set_current_index += row_data.shape[0]
+                self.train_mmap.flush()
         self.train_mmap.flush()
 
         # Now process the val set
@@ -466,6 +467,7 @@ class PPEncoder2:
                 self.val_mmap[
                     val_set_current_index:val_set_current_index + row_data.shape[0], :] = quantum_row_data
                 val_set_current_index += row_data.shape[0]
+                self.val_mmap.flush()
         self.val_mmap.flush()
 
         # Now process the test set
@@ -525,6 +527,7 @@ class PPEncoder2:
                 self.test_mmap[
                     test_set_current_index:test_set_current_index + row_data.shape[0], :] = quantum_row_data
                 test_set_current_index += row_data.shape[0]
+                self.test_mmap.flush()
         self.test_mmap.flush()
 
         # Final flush to ensure all data is written
@@ -535,8 +538,151 @@ class PPEncoder2:
         print("Processing complete.")
         print("\n\nFind the processed data in:", self.data_processed_directory)
 
+def merge_train_mmaps(num_qubits, split_index=100000):
+    train_file_1 = "./process_parameters/train_data_quantum_subset_0_100k.mmap"
+    train_file_2 = "./process_parameters/train_data_quantum_subset_100k_plus.mmap"
+
+    train_file_indices = "./process_parameters/train_indices_subset.txt"
+    num_train = sum(1 for line in open(train_file_indices))
+    print("Number of training samples:", num_train)
+
+    full_mmap = np.memmap(filename="./process_parameters/train_data_quantum_subset_all.mmap",
+                            mode='w+',
+                            dtype='float32',
+                            shape=(num_train * 50, num_qubits*3))
+
+    mmap_1 = np.memmap(filename=train_file_1,
+                        mode='r',
+                        dtype='float32',
+                        shape=(num_train * 50, num_qubits*3))
+    mmap_2 = np.memmap(filename=train_file_2,
+                        mode='r',
+                        dtype='float32',
+                        shape=(num_train * 50, num_qubits*3))
+
+    # Extract the data from the two memmaps and combine them into the full memmap
+    for i in tqdm.tqdm(range(num_train * 50), desc="Merging train mmaps", unit="row"):
+        if i < split_index * 50:
+            full_mmap[i, :] = mmap_1[i, :]
+        else:
+            full_mmap[i, :] = mmap_2[i, :]
+
+    # Final flush to ensure all data is written
+    full_mmap.flush()
+
+def get_index_map_subsets():
+    """
+    Create index map files that map the subset indices to the latent vector indices of the full dataset
+    Returns:
+
+    """
+    train_file = "./process_parameters/train_indices_subset.txt"
+    val_file = "./process_parameters/val_indices_subset.txt"
+    test_file = "./process_parameters/test_indices_subset.txt"
+
+    full_train_map_file = "./process_parameters/train_data_index_map.pkl"
+    full_val_map_file = "./process_parameters/val_data_index_map.pkl"
+    full_test_map_file = "./process_parameters/test_data_index_map.pkl"
+
+    train_map_file = "./process_parameters/train_data_index_map_subset.pkl"
+    val_map_file = "./process_parameters/val_data_index_map_subset.pkl"
+    test_map_file = "./process_parameters/test_data_index_map_subset.pkl"
+
+    # First do train
+    # Read the train_file line by line
+    train_map_list = []  # This will map the subset index to the index in the full dataset
+    with open(train_file, 'r') as f_subset:
+        subset_lines = f_subset.readlines()
+
+    with open(full_train_map_file, 'rb') as f_full:
+        full_map = pickle.load(f_full)
+
+    counts = 0
+    for subset_line in subset_lines:
+        subset_line = subset_line.strip()
+        layer_num = int(subset_line.split(',')[0])
+        img_num = int(subset_line.split(',')[1])
+        if layer_num == 1 or layer_num == 5:
+            continue  # Skip layer 1 and 5 since no PP data or meltpool images
+        # Now check the full map for this layer_num and img_num
+        # Each line of full map is a tuple (layer_num, img_num, full_index)
+        while counts < len(full_map):
+            full_entry = full_map[counts]
+            if full_entry[0] == layer_num and full_entry[1] == img_num:
+                train_map_list.append(counts)
+                counts += 1
+                break
+            counts += 1
+
+    # Save the train map of the subset
+    with open(train_map_file, 'wb') as f:
+        pickle.dump(train_map_list, f)
+    print("Train index map subset created.")
+
+    # Now do val
+    val_map_list = []  # This will map the subset index to the index in the full dataset
+    with open(val_file, 'r') as f_subset:
+        subset_lines = f_subset.readlines()
+    with open(full_val_map_file, 'rb') as f_full:
+        full_map = pickle.load(f_full)
+
+    counts = 0
+    for subset_line in subset_lines:
+        subset_line = subset_line.strip()
+        layer_num = int(subset_line.split(',')[0])
+        img_num = int(subset_line.split(',')[1])
+        if layer_num == 1 or layer_num == 5:
+            continue  # Skip layer 1 and 5 since no PP data or meltpool images
+        # Now check the full map for this layer_num and img_num
+        # Each line of full map is a tuple (layer_num, img_num, full_index)
+        while counts < len(full_map):
+            full_entry = full_map[counts]
+            if full_entry[0] == layer_num and full_entry[1] == img_num:
+                val_map_list.append(counts)
+                counts += 1
+                break
+            counts += 1
+
+    # Save the val map of the subset
+    with open(val_map_file, 'wb') as f:
+        pickle.dump(val_map_list, f)
+    print("Val index map subset created.")
+
+    # Now do test
+    test_map_list = []  # This will map the subset index to the index in the full dataset
+    with open(test_file, 'r') as f_subset:
+        subset_lines = f_subset.readlines()
+    with open(full_test_map_file, 'rb') as f_full:
+        full_map = pickle.load(f_full)
+
+    counts = 0
+    for subset_line in subset_lines:
+        subset_line = subset_line.strip()
+        layer_num = int(subset_line.split(',')[0])
+        img_num = int(subset_line.split(',')[1])
+        if layer_num == 1 or layer_num == 5:
+            continue  # Skip layer 1 and 5 since no PP data or meltpool images
+        # Now check the full map for this layer_num and img_num
+        # Each line of full map is a tuple (layer_num, img_num, full_index)
+        while counts < len(full_map):
+            full_entry = full_map[counts]
+            if full_entry[0] == layer_num and full_entry[1] == img_num:
+                test_map_list.append(counts)
+                counts += 1
+                break
+            counts += 1
+
+    # Save the test map of the subset
+    with open(test_map_file, 'wb') as f:
+        pickle.dump(test_map_list, f)
+    print("Test index map subset created.")
+    print("Index map subsets created.")
+
+
 if __name__ == "__main__":
     num_pps = len(PP_TO_USE)  # Total number of process parameters to encode
+    num_qubits = num_pps + 1
+    print("Number of qubits:", num_qubits)
 
     encoder = PPEncoder2(num_qubits=num_pps+1, num_pps=num_pps, num_blocks=1, pp_directory='./process_parameters/XYPT_commands/')
     encoder.add_parameterized_rotations()
@@ -554,3 +700,5 @@ if __name__ == "__main__":
     # Example usage with data from CSV files
     encoder.encode_pps()
 
+    # merge_train_mmaps(num_qubits)
+    # get_index_map_subsets()
