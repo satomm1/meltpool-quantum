@@ -8,6 +8,7 @@ import tqdm
 import numpy as np
 import pickle
 import matplotlib.pyplot as plt
+import argparse
 
 from typing import List, Type
 
@@ -25,19 +26,29 @@ class MachineParameterDataset(Dataset):
     """
     Custom Dataset for loading machine parameter sequences and their target latent vectors.
     """
-    def __init__(self, mmap_location: str, index_location: str, target_latent_vectors_location: str):
+    def __init__(self, mmap_location: str, index_location: str, target_latent_vectors_location: str, data_type: str = 'classical'):
         """
         Args:
             mmap_location (str): Path to the memory-mapped file containing the data.
             index_location (str): Path to the index file specifying sequences and targets.
         """
+        if data_type not in ['classical', 'quantum']:
+            raise ValueError("data_type must be either 'classical' or 'quantum'")
+
+        self.data_type = data_type
+        # Set data length based on data type
+        if data_type == 'classical':
+            self.data_length = len(PP_TO_USE)
+        else:  # Quantum
+            self.data_length = (len(PP_TO_USE) + 1) * 3  # 3 parameters/qubit from quantum encoding
+
         # Load the index_location with pickle
         with open(index_location, "rb") as f:
             self.index_map = pickle.load(f)
         self.num_samples = len(self.index_map)
 
         # Load the process parameter memory map
-        mmap_shape = (self.num_samples*50, len(PP_TO_USE))  # Assuming each sequence has 50 time steps
+        mmap_shape = (self.num_samples*50, self.data_length)  # Assuming each sequence has 50 time steps
         self.X = np.memmap(mmap_location, dtype=np.float32, mode="r", shape=mmap_shape)
 
         self.target_latent_vectors = torch.load(target_latent_vectors_location, map_location="cpu")
@@ -53,12 +64,14 @@ class MachineParameterDataset(Dataset):
         # pp_indx, target_indx = self.index_map[idx]
         # pp = self.X[pp_indx:pp_indx + 50]  # Sequence of 50 time steps
         pp = self.X[idx*50:(idx+1)*50]  # Sequence of 50 time steps
-        target = self.target_latent_vectors[idx]
+        if self.data_type == 'classical':
+            target = self.target_latent_vectors[idx]
+        else:  # Quantum
+            latent_idx = self.index_map[idx]
+            target = self.target_latent_vectors[latent_idx]
 
         # Convert to torch tensors
         pp = torch.tensor(pp, dtype=torch.float32)
-        # target = torch.tensor(target, dtype=torch.float32)
-
         return pp, target
 
 
@@ -262,30 +275,57 @@ def display_reconstructed_meltpools(model, decoder, data_loader):
                     return
 
 if __name__ == "__main__":
+
+    # Use argparse for choosing classical or quantum
+    parser = argparse.ArgumentParser(description="Train and evaluate Meltpool LSTM model.")
+    parser.add_argument('--dataset', type=str, choices=['classical', 'quantum'], default='classical')
+    parser.add_argument('--name', type=str, default='lstm', help='Filename to save/load the trained model')
+    args = parser.parse_args()
+
     # Hyperparameters
-    num_parameters = len(PP_TO_USE)  # Number of process parameters used
     latent_dim = 512  # Dimension of the target latent vector
     lstm_hidden_size = 256
-    lstm_num_layers = 2
+    lstm_num_layers = 8
     dropout_prob = 0.2
-    batch_size = 32
+    batch_size = 64
     num_epochs = 20
     learning_rate = 0.001
 
-    # Create datasets and dataloaders
-    train_dataset = MachineParameterDataset(
-        mmap_location="./process_parameters/train_data.mmap",
-        index_location="./process_parameters/train_data_index_map.pkl",
-        target_latent_vectors_location="./process_parameters/train_latent_vectors.pt"
-    )
-    val_dataset = MachineParameterDataset(
-        mmap_location="./process_parameters/val_data.mmap",
-        index_location="./process_parameters/val_data_index_map.pkl",
-        target_latent_vectors_location="./process_parameters/val_latent_vectors.pt"
-    )
+    if args.dataset == 'quantum':
+        print("Using quantum-encoded process parameters.")
+        num_parameters = 3*(len(PP_TO_USE) + 1)  # Number of process parameters used
+        # Create datasets and dataloaders
+        train_dataset = MachineParameterDataset(
+            mmap_location="./process_parameters/train_data_quantum_subset_all.mmap",
+            index_location="./process_parameters/train_data_index_map_subset.pkl",
+            target_latent_vectors_location="./process_parameters/train_latent_vectors.pt",
+            data_type='quantum'
+        )
+        val_dataset = MachineParameterDataset(
+            mmap_location="./process_parameters/val_data_quantum_subset.mmap",
+            index_location="./process_parameters/val_data_index_map_subset.pkl",
+            target_latent_vectors_location="./process_parameters/val_latent_vectors.pt",
+            data_type='quantum'
+        )
+    else:  # Classical
+        print("Using classical process parameters.")
+        num_parameters = len(PP_TO_USE)  # Number of process parameters used
+
+        # Create datasets and dataloaders
+        train_dataset = MachineParameterDataset(
+            mmap_location="./process_parameters/train_data.mmap",
+            index_location="./process_parameters/train_data_index_map.pkl",
+            target_latent_vectors_location="./process_parameters/train_latent_vectors.pt",
+            data_type='classical'
+        )
+        val_dataset = MachineParameterDataset(
+            mmap_location="./process_parameters/val_data.mmap",
+            index_location="./process_parameters/val_data_index_map.pkl",
+            target_latent_vectors_location="./process_parameters/val_latent_vectors.pt",
+            data_type='classical'
+        )
     train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
     val_loader = DataLoader(val_dataset, batch_size=batch_size, shuffle=False)
-
 
     # Initialize model, loss function, and optimizer
     model = MeltpoolLSTM(
@@ -300,6 +340,8 @@ if __name__ == "__main__":
     optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate)
 
     # Train the model
+    best_model_path = f"models/{args.name}_best.pth"
+    log_dir = f"runs/{args.name}"
     train_LSTM(
         model=model,
         criterion=criterion,
@@ -309,23 +351,32 @@ if __name__ == "__main__":
         num_epochs=num_epochs,
         start_from_checkpoint=False,
         checkpoint_path="checkpoints/lstm_checkpoint.pth",
-        best_model_path="models/lstm_best.pth",
-        log_dir="runs/lstm_experiment"
+        best_model_path=best_model_path,
+        log_dir=log_dir
     )
 
     # Get test dataset/dataloader
-    test_dataset = MachineParameterDataset(
-        mmap_location="./process_parameters/test_data.mmap",
-        index_location="./process_parameters/test_data_index_map.pkl",
-        target_latent_vectors_location="./process_parameters/test_latent_vectors.pt"
-    )
-    test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=False)
+    if args.dataset == 'quantum':
+        test_dataset = MachineParameterDataset(
+            mmap_location="./process_parameters/test_data_quantum_subset.mmap",
+            index_location="./process_parameters/test_data_index_map_subset.pkl",
+            target_latent_vectors_location="./process_parameters/test_latent_vectors.pt",
+            data_type='quantum'
+        )
+    else:  # Classical
+        test_dataset = MachineParameterDataset(
+            mmap_location="./process_parameters/test_data.mmap",
+            index_location="./process_parameters/test_data_index_map.pkl",
+            target_latent_vectors_location="./process_parameters/test_latent_vectors.pt",
+            data_type='classical'
+        )
+    test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=True)
 
     # Load the trained model for evaluation
-    load_model(model, "models/lstm_best.pth")
+    load_model(model, best_model_path)
     # Load the pre-trained decoder
     decoder = ConvAutoencoder(latent_dim=latent_dim).to(DEVICE)
     load_model(decoder, "models/autoencoder_best_BCE512.pth")
 
     # Display reconstructed meltpool images
-    display_reconstructed_meltpools(model, decoder, test_loader)
+    # display_reconstructed_meltpools(model, decoder, test_loader)
