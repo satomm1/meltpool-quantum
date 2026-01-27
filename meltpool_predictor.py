@@ -293,7 +293,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Train and evaluate Meltpool LSTM model.")
     parser.add_argument('--dataset', type=str, choices=['classical', 'quantum'], default='classical')
     parser.add_argument('--name', type=str, default='lstm', help='Filename to save/load the trained model')
-    parser.add_argument(--'num_layers', type=int, default=4, help='Number of LSTM layers')
+    parser.add_argument('--num_layers', type=int, default=4, help='Number of LSTM layers')
     parser.add_argument('--num_epochs', type=int, default=20, help='Number of training epochs')
     parser.add_argument('--batch_size', type=int, default=64, help='Batch size for training and evaluation')
     parser.add_argument('--lr', type=float, default=0.001, help='Learning rate for the optimizer')
@@ -311,11 +311,16 @@ if __name__ == "__main__":
     num_epochs = args.num_epochs
     learning_rate = args.lr
 
+    if args.dataset == 'quantum':
+        print("Using quantum-encoded process parameters.")
+        num_parameters = 3*(len(PP_TO_USE) + 1)  #
+    else:  # Classical
+        print("Using classical process parameters.")
+        num_parameters = len(PP_TO_USE)  # Number of process parameters used
+
     if not args.test_only:
         # Get train and validation datasets/dataloaders
         if args.dataset == 'quantum':
-            print("Using quantum-encoded process parameters.")
-            num_parameters = 3*(len(PP_TO_USE) + 1)  # Number of process parameters used
             # Create datasets and dataloaders
             train_dataset = MachineParameterDataset(
                 mmap_location="./process_parameters/train_data_quantum_subset_all.mmap",
@@ -330,9 +335,6 @@ if __name__ == "__main__":
                 data_type='quantum'
             )
         else:  # Classical
-            print("Using classical process parameters.")
-            num_parameters = len(PP_TO_USE)  # Number of process parameters used
-
             # Create datasets and dataloaders
             train_dataset = MachineParameterDataset(
                 mmap_location="./process_parameters/train_data.mmap",
