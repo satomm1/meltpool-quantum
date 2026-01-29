@@ -497,7 +497,7 @@ if __name__ == "__main__":
                 data_type='quantum'
             )
         elif nn_type == 'nn':
-            test_dataset = MachineParameterDataset(
+            test_dataset = MergedMachineParameterDataset(
                 mmap_location="./process_parameters/test_data_quantum_subset7_50.mmap",
                 index_location="./process_parameters/test_data_index_map_subset.pkl",
                 target_latent_vectors_location="./process_parameters/test_latent_vectors.pt",
