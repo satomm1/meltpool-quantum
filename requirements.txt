@@ -3,3 +3,5 @@ qiskit>=2.2.3
 qiskit-ibm-runtime>=0.43.1
 pandas>=2.3.0
 tqdm>=4.65.0
+matplotlib
+tensorboard
