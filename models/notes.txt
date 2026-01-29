@@ -1,0 +1,1 @@
+Best Autoencoder: autoencoder_best_BCE512.pth (512 hidden units, Binary Cross Entropy Loss)
