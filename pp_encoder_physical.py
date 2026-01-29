@@ -76,6 +76,21 @@ class PPEncoderPhysical(PPEncoder):
             self.circuit.ry(theta[i], i)
             self.circuit.rz(phi[i], i)
 
+    def show_transpiled_circuit(self):
+        """
+        Display the transpiled quantum circuit for the assigned backend.
+
+        Args:
+            None
+        Returns:
+            None
+        """
+        if self.bc is None:
+            self.assign_pps()  # Assign random values if none assigned yet
+
+        isa_circuit = self.pm.run(self.bc)
+        isa_circuit.draw('mpl', fold=150).show()
+
     def run_circuit(self):
         """
         Run the quantum circuit with the assigned process parameters and return the expectation values
