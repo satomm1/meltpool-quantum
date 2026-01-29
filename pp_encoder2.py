@@ -11,14 +11,19 @@ import pickle
 
 from utils import compute_all_pp
 
-PP_TO_USE = ['P', 'dX', 'dY', 'VX', 'VY', 'V', 'AX', 'AY', 'A', 'ED']  # Process parameters to use
+# PP_TO_USE = ['P', 'dX', 'dY', 'VX', 'VY', 'V', 'AX', 'AY', 'A', 'ED']  # Process parameters to use
+PP_TO_USE = ['P', 'dX', 'dY', 'VX', 'VY', 'V', 'ED']  # Process parameters to use
 dt = 0.00001  # Time step between each point in seconds, i.e., 10 microseconds
 
 class PPEncoder2:
 
     def __init__(self, num_qubits: int, num_pps: int, alpha: float = 1.0, seed: int = 42, num_blocks: int = 1,
                  pp_directory: str = './process_parameters/XYPT_commands/',
-                 data_processed_directory: str = './process_parameters/'):
+                 data_processed_directory: str = './process_parameters/',
+                 mmap_names: str = 'subset7_50',
+                 merge_together: bool = True,
+                 resume: bool = True,
+                 isotropic: bool = True):
         """
         Initialize the PPEncoder with a quantum circuit and parameters.
         Starts the circuit in a (fixed) random fiducial state.
@@ -36,9 +41,13 @@ class PPEncoder2:
         """
         np.random.seed(seed)
         self.num_blocks = num_blocks
+        self.mmap_names = mmap_names
 
         # Assert that the number of pp is a multiple of num_qubits-1
-        assert num_pps % (num_qubits - 1) == 0, "Number of process parameters must be a multiple of num_qubits - 1"
+        if isotropic:
+            assert num_pps % (num_qubits - 1) == 0, "Number of process parameters must be a multiple of num_qubits - 1"
+        else:
+            assert num_qubits == np.ceil(num_pps / 3) + 1, "For anisotropic encoding, num_qubits must be adjusted to match num_pps"
 
         self.pp_directory = pp_directory
         self.pp_files = [f for f in os.listdir(pp_directory) if f.endswith('.csv')]
@@ -67,33 +76,40 @@ class PPEncoder2:
         self.val_size = sum(1 for line in open(self.val_file))
         self.test_size = sum(1 for line in open(self.test_file))
 
-        # Ensure user wants to do this because the following will overwrite existing memmaps
-        print(f"Preparing to create memmaps for train/val/test sets with sizes:")
-        user_input = input("Are you sure you want to overwrite existing memmaps? (y/n): ")
-        if user_input.lower() != 'y':
-            print("Operation cancelled by user.")
-            exit(0)
-        print("Creating memmaps...")
-
-        # Check if existing encoding status file exists
-        if os.path.exists(os.path.join(self.data_processed_directory, 'encoding_status.pkl')):
+        if resume:
             mode = 'r+'  # Resume existing memmaps
+            # Check the memmaps actually exist
+            if not os.path.exists(os.path.join(self.data_processed_directory, f'train_data_quantum_{mmap_names}.mmap')):
+                raise FileNotFoundError("Train memmap file not found for resuming.")
+        else:  # Start from scratch
+            mode = 'w+'
+            # Ensure user wants to do this because the following will overwrite existing memmaps
+            print(f"Preparing to create memmaps for train/val/test sets with name: {mmap_names}")
+            user_input = input("Are you sure you want to overwrite existing memmaps? (y/n): ")
+            if user_input.lower() != 'y':
+                print("Operation cancelled by user.")
+                exit(0)
+            print("Creating memmaps...")
+
+        self.merge_together = merge_together
+        if merge_together:
+            dataset_multiple = 1  # Merge all data points into single encoding
         else:
-            mode = 'w+'  # Create new memmaps
+            dataset_multiple = 50  # Each data point consists of 50 rows
 
         # Create memmaps for quantum train/val/test datasets
-        self.train_mmap = np.memmap(filename=os.path.join(self.data_processed_directory, 'train_data_quantum_subset.mmap'),
+        self.train_mmap = np.memmap(filename=os.path.join(self.data_processed_directory, f'train_data_quantum_{mmap_names}.mmap'),
                                     mode=mode,
                                     dtype='float32',
-                                    shape=(self.train_size * 50, num_qubits*3))
-        self.val_mmap = np.memmap(filename=os.path.join(self.data_processed_directory, 'val_data_quantum_subset.mmap'),
+                                    shape=(int(self.train_size * dataset_multiple), int(num_qubits*3)))
+        self.val_mmap = np.memmap(filename=os.path.join(self.data_processed_directory, f'val_data_quantum_{mmap_names}.mmap'),
                                   mode=mode,
                                   dtype='float32',
-                                  shape=(self.val_size * 50, num_qubits*3))
-        self.test_mmap = np.memmap(filename=os.path.join(self.data_processed_directory, 'test_data_quantum_subset.mmap'),
+                                  shape=(int(self.val_size * dataset_multiple), int(num_qubits*3)))
+        self.test_mmap = np.memmap(filename=os.path.join(self.data_processed_directory, f'test_data_quantum_{mmap_names}.mmap'),
                                    mode=mode,
                                    dtype='float32',
-                                   shape=(self.test_size * 50, num_qubits*3))
+                                   shape=(int(self.test_size * dataset_multiple), int(num_qubits*3)))
 
         # Compute mean and std dev for each process parameter across all training files
         # (Requires the processing from process_pp_files2.py to have already been completed)
@@ -108,7 +124,8 @@ class PPEncoder2:
                 self.std_values = mean_std_data['std_values']
 
         # Initialize the circuit
-        self.num_qubits = num_qubits
+        self.num_qubits = int(num_qubits)
+
         self.circuit = QuantumCircuit(self.num_qubits)
         self.bc = None  # Placeholder for the bound circuit
 
@@ -125,6 +142,7 @@ class PPEncoder2:
 
         # Establish the parameters
         self.parameters = ParameterVector("pp", length=num_pps)
+        self.is_isotropic = isotropic
 
         # Initialize the fiducial state of the qubits
         # These rotations put each qubit in a uniformly random state on the Bloch sphere
@@ -210,21 +228,55 @@ class PPEncoder2:
                 for i in range(0, self.num_qubits, 2):
                     if i+1 >= self.num_qubits:
                         break
-                    param = self.parameters[param_index]
-                    self.circuit.rzz(self.alpha_param*param, i, i+1)
-                    self.circuit.ryy(self.alpha_param*param, i, i+1)
-                    self.circuit.rxx(self.alpha_param*param, i, i+1)
-                    param_index += 1
+
+                    if self.is_isotropic:
+                        param = self.parameters[param_index]
+                        self.circuit.rzz(self.alpha_param*param, i, i+1)
+                        self.circuit.ryy(self.alpha_param*param, i, i+1)
+                        self.circuit.rxx(self.alpha_param*param, i, i+1)
+                        param_index += 1
+                    else:
+                        # Anisotropic encoding: use different parameters for each rotation type
+                        param_rzz = self.parameters[param_index]
+                        if param_index + 1 < len(self.parameters):
+                            param_ryy = self.parameters[param_index + 1]
+                        else:
+                            param_ryy = 0.0  # Default value if not enough parameters
+                        if param_index + 2 < len(self.parameters):
+                            param_rxx = self.parameters[param_index + 2]
+                        else:
+                            param_rxx = 0.0  # Default value if not enough parameters
+                        self.circuit.rzz(self.alpha_param*param_rzz, i, i+1)
+                        self.circuit.ryy(self.alpha_param*param_ryy, i, i+1)
+                        self.circuit.rxx(self.alpha_param*param_rxx, i, i+1)
+                        param_index += 3
 
                 # Now iterate through odd indices
                 for i in range(1, self.num_qubits, 2):
                     if i+1 >= self.num_qubits:
                         break
-                    param = self.parameters[param_index]
-                    self.circuit.rzz(self.alpha_param*param, i, i+1)
-                    self.circuit.ryy(self.alpha_param*param, i, i+1)
-                    self.circuit.rxx(self.alpha_param*param, i, i+1)
-                    param_index += 1
+
+                    if self.is_isotropic:
+                        param = self.parameters[param_index]
+                        self.circuit.rzz(self.alpha_param*param, i, i+1)
+                        self.circuit.ryy(self.alpha_param*param, i, i+1)
+                        self.circuit.rxx(self.alpha_param*param, i, i+1)
+                        param_index += 1
+                    else:
+                        # Anisotropic encoding: use different parameters for each rotation type
+                        param_rzz = self.parameters[param_index]
+                        if param_index +1 < len(self.parameters):
+                            param_ryy = self.parameters[param_index + 1]
+                        else:
+                            param_ryy = 0.0  # Default value if not enough parameters
+                        if param_index +2 < len(self.parameters):
+                            param_rxx = self.parameters[param_index + 2]
+                        else:
+                            param_rxx = 0.0  # Default value if not enough parameters
+                        self.circuit.rzz(self.alpha_param*param_rzz, i, i+1)
+                        self.circuit.ryy(self.alpha_param*param_ryy, i, i+1)
+                        self.circuit.rxx(self.alpha_param*param_rxx, i, i+1)
+                        param_index += 3
 
             param_index = 0  # Reset for next block
 
@@ -330,47 +382,45 @@ class PPEncoder2:
         with open(os.path.join(self.data_processed_directory, 'pp_mean_std_values.pkl'), 'wb') as f:
             pickle.dump({'mean_values': self.mean_values, 'std_values': self.std_values}, f)
 
-    def encode_pps(self):
+    def process_set(self, set: str, num_already_processed, status_data):
         """
-        Encode the given process parameter values into the quantum circuit and run it to get expectation values.
+        Process the specified dataset (train, val, or test) by encoding the process parameters
+        into the quantum circuit and storing the results in the corresponding memmap.
 
         Args:
-            pp_values: List of process parameter values to encode (list)
-        Returns:
-            None
+            set: Dataset to process ('train', 'val', or 'test') (str)
         """
-        # Keep track of how far we have processed, that way if we need to resume we don't have
-        # to start from scratch
-        # First check if we have saved the status already
-        if os.path.exists(os.path.join(self.data_processed_directory, 'encoding_status.pkl')):
-            with open(os.path.join(self.data_processed_directory, 'encoding_status.pkl'), 'rb') as f:
-                status_data = pickle.load(f)
-                train_lines_processed = status_data.get('train_lines_processed', 0)
-                val_lines_processed = status_data.get('val_lines_processed', 0)
-                test_lines_processed = status_data.get('test_lines_processed', 0)
-        else:
-            train_lines_processed = 0
-            val_lines_processed = 0
-            test_lines_processed = 0
+        if set not in ['train', 'val', 'test']:
+            raise ValueError("Invalid dataset specified. Choose from 'train', 'val', or 'test'.")
+
+        if set == 'train':
+            file_to_process = self.train_file
+            size_to_process = self.train_size
+            mmap_to_use = self.train_mmap
+        elif set == 'val':
+            file_to_process = self.val_file
+            size_to_process = self.val_size
+            mmap_to_use = self.val_mmap
+        else:  # test
+            file_to_process = self.test_file
+            size_to_process = self.test_size
+            mmap_to_use = self.test_mmap
 
         prev_layer_num = None
         data = None
         triggered_indexes = None
-        train_set_current_index = 0
-        with open(self.train_file, 'r') as f:
-            for num_lines_processed, line in enumerate(tqdm.tqdm(f, total=self.train_size, desc="Processing train set", unit="line"), start=1):
+        current_index = 0
+        with open(file_to_process, 'r') as f:
+            for num_lines_processed, line in enumerate(tqdm.tqdm(f, total=size_to_process, desc=f"Processing {set} set", unit="line"), start=1):
 
-                if num_lines_processed < train_lines_processed:
+                if num_lines_processed < num_already_processed:
                     continue  # Skip already processed lines
 
                 # Periodically save the status
                 if num_lines_processed % 100 == 0:
-                    with open(os.path.join(self.data_processed_directory, 'encoding_status.pkl'), 'wb') as status_file:
-                        pickle.dump({
-                            'train_lines_processed': num_lines_processed,
-                            'val_lines_processed': val_lines_processed,
-                            'test_lines_processed': test_lines_processed
-                        }, status_file)
+                    status_data[f'{set}_lines_processed'] = num_lines_processed
+                    with open(os.path.join(self.data_processed_directory, f'encoding_status_{self.mmap_names}.pkl'), 'wb') as status_file:
+                        pickle.dump(status_data, status_file)
 
                 layer_num, image_num= map(int, line.strip().split(','))
 
@@ -379,7 +429,7 @@ class PPEncoder2:
 
                 if layer_num != prev_layer_num:
                     prev_layer_num = layer_num
-                    print(f"Processing train set - Layer {layer_num}")
+                    print(f"Processing {set} set - Layer {layer_num}")
 
                     file_path = os.path.join(self.pp_directory, f"T500_3D_Scan_Strategies_fused_layer{layer_num:04d}.csv")
                     data = pd.read_csv(file_path, names=['X', 'Y', 'P', 'T'])
@@ -398,137 +448,53 @@ class PPEncoder2:
                     std = self.std_values[param]
                     row_data[param] = 2 * np.pi * np.tanh((row_data[param] - mean) / std / 3)  # 3-sigma normalization
 
+                if self.merge_together:
+                    # Merge all 50 rows into a single encoding by flattening the data
+                    # We keep the same data next to each other (i.e. first all P values, then all dX values, etc)
+                    row_data = row_data.values.flatten(order='F').reshape(1, -1)
+                else:
+                    # Change to numpy array for easier indexing later
+                    row_data = row_data.values
+
                 # Encode each row in the quantum circuit and store the results in the memmap
                 quantum_row_data = np.zeros((row_data.shape[0], self.num_qubits*3))
-                for i, (_, row) in enumerate(row_data.iterrows()):
+                for i, row in enumerate(row_data):
                     pp_values = row.tolist()
                     self.assign_pps(pp_values)
                     result = self.run_circuit()
                     quantum_row_data[i] = result
-                self.train_mmap[train_set_current_index:train_set_current_index + row_data.shape[0], :] = quantum_row_data
-                train_set_current_index += row_data.shape[0]
-                self.train_mmap.flush()
-        self.train_mmap.flush()
+                mmap_to_use[current_index:current_index + row_data.shape[0], :] = quantum_row_data
+                current_index += row_data.shape[0]
+                mmap_to_use.flush()
+        mmap_to_use.flush()
 
-        # Now process the val set
-        prev_layer_num = None
-        data = None
-        triggered_indexes = None
-        val_set_current_index = 0
-        with open(self.val_file, 'r') as f:
-            for num_lines_processed, line in enumerate(tqdm.tqdm(f, total=self.val_size, desc="Processing val set", unit="line"), start=1):
+    def encode_pps(self):
+        """
+        Encode the given process parameter values into the quantum circuit and run it to get expectation values.
 
-                if num_lines_processed <= val_lines_processed:
-                    continue  # Skip already processed lines
+        Args:
+            pp_values: List of process parameter values to encode (list)
+        Returns:
+            None
+        """
+        # Keep track of how far we have processed, that way if we need to resume we don't have
+        # to start from scratch
+        # First check if we have saved the status already
+        if os.path.exists(os.path.join(self.data_processed_directory, f'encoding_status_{self.mmap_names}.pkl')):
+            with open(os.path.join(self.data_processed_directory, f'encoding_status_{self.mmap_names}.pkl'), 'rb') as f:
+                status_data = pickle.load(f)
+                train_lines_processed = status_data.get('train_lines_processed', 0)
+                val_lines_processed = status_data.get('val_lines_processed', 0)
+                test_lines_processed = status_data.get('test_lines_processed', 0)
+        else:
+            train_lines_processed = 0
+            val_lines_processed = 0
+            test_lines_processed = 0
 
-                # Periodically save the status
-                if num_lines_processed % 100 == 0:
-                    with open(os.path.join(self.data_processed_directory, 'encoding_status.pkl'), 'wb') as status_file:
-                        pickle.dump({
-                            'train_lines_processed': self.train_size,
-                            'val_lines_processed': val_lines_processed,
-                            'test_lines_processed': test_lines_processed
-                        }, status_file)
-
-                layer_num, image_num = map(int, line.strip().split(','))
-
-                if layer_num == 1 or layer_num == 5:
-                    continue  # Skip layer 1 since no PP data and layer 5 since no meltpool images
-
-                if layer_num != prev_layer_num:
-                    prev_layer_num = layer_num
-                    print(f"Processing val set - Layer {layer_num}")
-
-                    file_path = os.path.join(self.pp_directory,
-                                             f"T500_3D_Scan_Strategies_fused_layer{layer_num:04d}.csv")
-                    data = pd.read_csv(file_path, names=['X', 'Y', 'P', 'T'])
-
-                    data, triggered_indexes = compute_all_pp(data)
-
-                idx = triggered_indexes[image_num]
-
-                # Quantumly encode this data row and the previous 49 rows for a total of 50 rows
-                row_data = data.iloc[max(0, idx - 49):idx + 1]
-                row_data = row_data[PP_TO_USE]
-
-                # Normalize the data so can be used for quantum rotations
-                for param in PP_TO_USE:
-                    mean = self.mean_values[param]
-                    std = self.std_values[param]
-                    row_data[param] = 2*np.pi * np.tanh((row_data[param] - mean) / std / 3)  # 3-sigma normalization
-
-                # Encode each row in the quantum circuit and store the results in the memmap
-                quantum_row_data = np.zeros((row_data.shape[0], self.num_qubits * 3))
-                for i, (_, row) in enumerate(row_data.iterrows()):
-                    pp_values = row.tolist()
-                    self.assign_pps(pp_values)
-                    result = self.run_circuit()
-                    quantum_row_data[i] = result
-                self.val_mmap[
-                    val_set_current_index:val_set_current_index + row_data.shape[0], :] = quantum_row_data
-                val_set_current_index += row_data.shape[0]
-                self.val_mmap.flush()
-        self.val_mmap.flush()
-
-        # Now process the test set
-        prev_layer_num = None
-        data = None
-        triggered_indexes = None
-        test_set_current_index = 0
-        with open(self.test_file, 'r') as f:
-            for num_lines_processed, line in enumerate(tqdm.tqdm(f, total=self.test_size, desc="Processing test set", unit="line"), start=1):
-
-                if num_lines_processed <= test_lines_processed:
-                    continue  # Skip already processed lines
-
-                # Periodically save the status
-                if num_lines_processed % 100 == 0:
-                    with open(os.path.join(self.data_processed_directory, 'encoding_status.pkl'), 'wb') as status_file:
-                        pickle.dump({
-                            'train_lines_processed': self.train_size,
-                            'val_lines_processed': self.val_size,
-                            'test_lines_processed': num_lines_processed
-                        }, status_file)
-
-                layer_num, image_num = map(int, line.strip().split(','))
-
-                if layer_num == 1 or layer_num == 5:
-                    continue  # Skip layer 1 since no PP data and layer 5 since no meltpool images
-
-                if layer_num != prev_layer_num:
-                    prev_layer_num = layer_num
-                    print(f"Processing test set - Layer {layer_num}")
-
-                    file_path = os.path.join(self.pp_directory,
-                                             f"T500_3D_Scan_Strategies_fused_layer{layer_num:04d}.csv")
-                    data = pd.read_csv(file_path, names=['X', 'Y', 'P', 'T'])
-
-                    data, triggered_indexes = compute_all_pp(data)
-
-                idx = triggered_indexes[image_num]
-
-                # Quantumly encode this data row and the previous 49 rows for a total of 50 rows
-                row_data = data.iloc[max(0, idx - 49):idx + 1]
-                row_data = row_data[PP_TO_USE]
-
-                # Normalize the data so can be used for quantum rotations
-                for param in PP_TO_USE:
-                    mean = self.mean_values[param]
-                    std = self.std_values[param]
-                    row_data[param] = 2 * np.pi * np.tanh((row_data[param] - mean) / std / 3)  # 3-sigma normalization
-
-                # Encode each row in the quantum circuit and store the results in the memmap
-                quantum_row_data = np.zeros_like((row_data.shape[0], self.num_qubits*3))
-                for i, (_, row) in enumerate(row_data.iterrows()):
-                    pp_values = row.tolist()
-                    self.assign_pps(pp_values)
-                    result = self.run_circuit()
-                    quantum_row_data[i] = result
-                self.test_mmap[
-                    test_set_current_index:test_set_current_index + row_data.shape[0], :] = quantum_row_data
-                test_set_current_index += row_data.shape[0]
-                self.test_mmap.flush()
-        self.test_mmap.flush()
+        # Now process the train/val/test sets
+        self.process_set('train', train_lines_processed, status_data)
+        self.process_set('val', val_lines_processed, status_data)
+        self.process_set('test', test_lines_processed, status_data)
 
         # Final flush to ensure all data is written
         self.train_mmap.flush()
@@ -680,11 +646,24 @@ def get_index_map_subsets():
 
 
 if __name__ == "__main__":
-    num_pps = len(PP_TO_USE)  # Total number of process parameters to encode
-    num_qubits = num_pps + 1
+    isotropic = False
+    merge = True
+
+    if merge:
+        num_pps = len(PP_TO_USE)*50  # Total number of process parameters to encode
+    else:
+        num_pps = len(PP_TO_USE)
+
+    if isotropic:
+        print("Using isotropic encoding.")
+        num_qubits = num_pps + 1
+    else:
+        print("Using anisotropic encoding.")
+        num_qubits = np.ceil(num_pps / 3) + 1
     print("Number of qubits:", num_qubits)
 
-    encoder = PPEncoder2(num_qubits=num_pps+1, num_pps=num_pps, num_blocks=1, pp_directory='./process_parameters/XYPT_commands/')
+    encoder = PPEncoder2(num_qubits=num_qubits, num_pps=num_pps, num_blocks=1, pp_directory='./process_parameters/XYPT_commands/', resume=True,
+                         merge_together=merge, isotropic=isotropic)
     encoder.add_parameterized_rotations()
 
     # Example usage with no data
@@ -693,6 +672,7 @@ if __name__ == "__main__":
 
     # start_time = time.time()
     # for i in range(100):
+    #     encoder.assign_pps()
     #     result = encoder.run_circuit()
     # end_time = time.time()
     # print(f"Average time per circuit run: {(end_time - start_time)/100:.4f} seconds")
