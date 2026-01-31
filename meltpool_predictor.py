@@ -392,8 +392,8 @@ if __name__ == "__main__":
             num_parameters = int(3*(len(PP_TO_USE) + 1))
         elif nn_type == 'nn':
             print("Using quantum-encoded process parameters with NN.")
-            num_pps = len(PP_TO_USE) * 50
-            num_parameters = int(np.ceil(num_pps / 3) + 1)
+            num_qubits =  int(np.ceil(num_pps * 50 / 3) + 1)
+            num_parameters = num_qubits * 3
     else:  # Classical
         print("Using classical process parameters.")
         num_parameters = len(PP_TO_USE)  # Number of process parameters used
