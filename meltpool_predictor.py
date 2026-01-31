@@ -366,6 +366,7 @@ if __name__ == "__main__":
     parser.add_argument('--batch_size', type=int, default=64, help='Batch size for training and evaluation')
     parser.add_argument('--lr', type=float, default=0.001, help='Learning rate for the optimizer')
     parser.add_argument('--hidden_dim', type=int, default=256, help='Hidden dimension size for LSTM layers')
+    parser.add_argument('--resume', action='store_true', help='If set, resume training from the last checkpoint')
     parser.add_argument('--test_only', action='store_true', help='If set, only run the test phase using a pre-trained model')
     parser.add_argument('--show_decoded', action='store_true', help='If set, display reconstructed meltpool images after testing')
     args = parser.parse_args()
@@ -380,6 +381,7 @@ if __name__ == "__main__":
     learning_rate = args.lr
     nn_type = args.nn_type
     num_pps = args.num_pps
+    resume_training = args.resume
 
     if num_pps == 7:
         PP_TO_USE = PP_TO_USE_7
@@ -480,7 +482,7 @@ if __name__ == "__main__":
             train_loader=train_loader,
             val_loader=val_loader,
             num_epochs=num_epochs,
-            start_from_checkpoint=False,
+            start_from_checkpoint=resume_training,
             checkpoint_path=f"checkpoints/{nn_type}_checkpoint.pth",
             best_model_path=best_model_path,
             log_dir=log_dir
