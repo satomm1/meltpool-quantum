@@ -937,15 +937,27 @@ class PPEncoder:
 
 class EncoderVerifier:
 
-    def __init__(self, encoder: PPEncoder):
+    def __init__(self, encoder: PPEncoder, set='train'):
         num_qubits = 118
 
         self.train_file = "./process_parameters/train_indices_subset.txt"
         self.train_size = sum(1 for line in open(self.train_file))
 
+        self.val_file = "./process_parameters/val_indices_subset.txt"
+        self.val_size = sum(1 for line in open(self.val_file))
+
+        self.test_file = "./process_parameters/test_indices_subset.txt"
+        self.test_size = sum(1 for line in open(self.test_file))
+
         # Load the trained data memmap
         train_npy_file = "./process_parameters/train_data_quantum_subset7_50.npy"
         self.train_array = np.load(train_npy_file)
+
+        val_npy_file = "./process_parameters/val_data_quantum_subset7_50.npy"
+        self.val_array = np.load(val_npy_file)
+
+        test_npy_file = "./process_parameters/test_data_quantum_subset7_50.npy"
+        self.test_array = np.load(test_npy_file)
 
         with open(os.path.join('./process_parameters/pp_mean_std_values.pkl'), 'rb') as f:
             mean_std_data = pickle.load(f)
@@ -954,11 +966,15 @@ class EncoderVerifier:
 
         # Count number of layer 1 entries so that we can subtract
         with open(self.train_file, 'r') as f:
-            self.num_layer1_entries = sum(1 for line in f if line.startswith('1,'))
+            self.num_layer1_entries_train = sum(1 for line in f if line.startswith('1,'))
+        with open(self.val_file, 'r') as f:
+            self.num_layer1_entries_val = sum(1 for line in f if line.startswith('1,'))
+        with open(self.test_file, 'r') as f:
+            self.num_layer1_entries_test = sum(1 for line in f if line.startswith('1,'))
 
         self.encoder = encoder
 
-    def verify_encoding(self, training_number: int):
+    def verify_encoding(self, training_number: int, set='train') -> bool:
         """
         Verify the training_number of the training set by re-encoding the process parameters
         and comparing to the stored quantum encoded data.
@@ -970,9 +986,18 @@ class EncoderVerifier:
             bool: True if the re-encoded data matches the stored data within a tolerance, False otherwise
         """
         # Extract the layer num and image number
-        with open(self.train_file, 'r') as f:
-            lines = f.readlines()
-            line = lines[training_number].strip()
+        if set == 'train':
+            with open(self.train_file, 'r') as f:
+                lines = f.readlines()
+                line = lines[training_number].strip()
+        elif set == 'val':
+            with open(self.val_file, 'r') as f:
+                lines = f.readlines()
+                line = lines[training_number].strip()
+        else:  # test
+            with open(self.test_file, 'r') as f:
+                lines = f.readlines()
+                line = lines[training_number].strip()
         layer_num = int(line.split(',')[0])
         image_num = int(line.split(',')[1])
 
@@ -1003,7 +1028,12 @@ class EncoderVerifier:
         re_encoded_data = self.encoder.run_circuit()
 
         # Extract the stored encoded data
-        stored_data = self.train_array[training_number - self.num_layer1_entries, :]
+        if set == 'train':
+            stored_data = self.train_array[training_number - self.num_layer1_entries_train, :]
+        elif set == 'val':
+            stored_data = self.val_array[training_number - self.num_layer1_entries_val, :]
+        else:  # test
+            stored_data = self.test_array[training_number - self.num_layer1_entries_test, :]
 
         # Compare the re-encoded data to the stored data
         if np.allclose(re_encoded_data, stored_data, atol=1e-5):
