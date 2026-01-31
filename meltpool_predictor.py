@@ -75,10 +75,10 @@ class MergedMachineParameterDataset(Dataset):
     """
     Custom Dataset for loading machine parameter sequences and their target latent vectors.
     """
-    def __init__(self, mmap_location: str, index_location: str, target_latent_vectors_location: str, num_parameters=1):
+    def __init__(self, data_location: str, index_location: str, target_latent_vectors_location: str, num_parameters=1):
         """
         Args:
-            mmap_location (str): Path to the memory-mapped file containing the data.
+            data_location (str): Path to the npy file containing the data.
             index_location (str): Path to the index file that give map from idx -> target latent vector.
         """
         self.data_length = num_parameters
@@ -89,8 +89,7 @@ class MergedMachineParameterDataset(Dataset):
         self.num_samples = len(self.index_map)
 
         # Load the process parameter memory map
-        mmap_shape = (self.num_samples, int(self.data_length))  # Assuming each sequence has 50 time steps
-        self.X = np.memmap(mmap_location, dtype=np.float32, mode="r", shape=mmap_shape)
+        self.X = np.load(data_location)
 
         self.target_latent_vectors = torch.load(target_latent_vectors_location, map_location="cpu")
 
@@ -421,13 +420,13 @@ if __name__ == "__main__":
                 # Create datasets and dataloaders for the NN model
                 # (This dataset has only one row per sample since NN doesn't use sequences)
                 train_dataset = MergedMachineParameterDataset(
-                    mmap_location="./process_parameters/train_data_quantum_subset7_50.mmap",
+                    data_location="./process_parameters/train_data_quantum_subset7_50.npy",
                     index_location="./process_parameters/train_data_index_map_subset.pkl",
                     target_latent_vectors_location="./process_parameters/train_latent_vectors.pt",
                     num_parameters=num_parameters
                 )
                 val_dataset = MergedMachineParameterDataset(
-                    mmap_location="./process_parameters/val_data_quantum_subset7_50.mmap",
+                    data_location="./process_parameters/val_data_quantum_subset7_50.npy",
                     index_location="./process_parameters/val_data_index_map_subset.pkl",
                     target_latent_vectors_location="./process_parameters/val_latent_vectors.pt",
                     num_parameters=num_parameters
@@ -498,7 +497,7 @@ if __name__ == "__main__":
             )
         elif nn_type == 'nn':
             test_dataset = MergedMachineParameterDataset(
-                mmap_location="./process_parameters/test_data_quantum_subset7_50.mmap",
+                data_location="./process_parameters/test_data_quantum_subset7_50.npy",
                 index_location="./process_parameters/test_data_index_map_subset.pkl",
                 target_latent_vectors_location="./process_parameters/test_latent_vectors.pt",
                 num_parameters=num_parameters
