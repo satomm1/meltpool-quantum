@@ -88,16 +88,20 @@ class PPEncoder2:
             # # Check the memmaps actually exist
             # if not os.path.exists(os.path.join(self.data_processed_directory, f'train_data_quantum_{mmap_names}.mmap')):
             #     raise FileNotFoundError("Train memmap file not found for resuming.")
-            self.train_array = np.load(os.path.join(self.data_processed_directory, f'train_data_quantum_{mmap_names}.npy'))
-
+            try:
+                self.train_array = np.load(os.path.join(self.data_processed_directory, f'train_data_quantum_{mmap_names}.npy'))
+            except FileNotFoundError:
+                self.train_array = np.zeros((int(self.train_size * dataset_multiple), int(num_qubits*3)), dtype=np.float32)
             try:
                 self.val_array = np.load(os.path.join(self.data_processed_directory, f'val_data_quantum_{mmap_names}.npy'))
             except FileNotFoundError:
                 self.val_array = np.zeros((int(self.val_size * dataset_multiple), int(num_qubits*3)), dtype=np.float32)
+                np.save(os.path.join(self.data_processed_directory, f'val_data_quantum_{mmap_names}.npy'), self.val_array)
             try:
                 self.test_array = np.load(os.path.join(self.data_processed_directory, f'test_data_quantum_{mmap_names}.npy'))
             except FileNotFoundError:
                 self.test_array = np.zeros((int(self.test_size * dataset_multiple), int(num_qubits*3)), dtype=np.float32)
+                np.save(os.path.join(self.data_processed_directory, f'test_data_quantum_{mmap_names}.npy'), self.test_array)
         else:  # Start from scratch
             # mode = 'w+'
             # Ensure user wants to do this because the following will overwrite existing memmaps
@@ -111,6 +115,11 @@ class PPEncoder2:
             self.train_array = np.zeros((int(self.train_size * dataset_multiple), int(num_qubits*3)), dtype=np.float32)
             self.val_array = np.zeros((int(self.val_size * dataset_multiple), int(num_qubits*3)), dtype=np.float32)
             self.test_array = np.zeros((int(self.test_size * dataset_multiple), int(num_qubits*3)), dtype=np.float32)
+
+            # Save the arrays to npy files
+            np.save(os.path.join(self.data_processed_directory, f'train_data_quantum_{mmap_names}.npy'), self.train_array)
+            np.save(os.path.join(self.data_processed_directory, f'val_data_quantum_{mmap_names}.npy'), self.val_array)
+            np.save(os.path.join(self.data_processed_directory, f'test_data_quantum_{mmap_names}.npy'), self.test_array)
 
         # # Create memmaps for quantum train/val/test datasets
         # self.train_mmap = np.memmap(filename=os.path.join(self.data_processed_directory, f'train_data_quantum_{mmap_names}.mmap'),
@@ -487,6 +496,15 @@ class PPEncoder2:
                 array_to_use[current_index:current_index + row_data.shape[0], :] = quantum_row_data
                 current_index += row_data.shape[0]
                 # mmap_to_use.flush()
+
+        # Final save of status after processing the entire set
+        status_data[f'{set}_lines_processed'] = size_to_process
+        status_data[f'{set}_current_index'] = current_index
+        with open(os.path.join(self.data_processed_directory, f'encoding_status_{self.mmap_names}.pkl'), 'wb') as status_file:
+            pickle.dump(status_data, status_file)
+        # save the array to npy file as well
+        np.save(os.path.join(self.data_processed_directory, f'{set}_data_quantum_{self.mmap_names}.npy'), array_to_use)
+
         # mmap_to_use.flush()
 
     def encode_pps(self):
@@ -1085,6 +1103,6 @@ if __name__ == "__main__":
     # Set seed
     # np.random.seed(8878)
     random_indices = np.random.choice(verifier.train_size, size=10, replace=False)
-    random_indices = [439, 500, 899, 950, 1001, 1800, 1900, 10000, 20000, 30000, 40000,50000, 60000]
+    random_indices = [439, 10000, 20000, 30000, 40000,50000, 60000, 70000]
     for idx in random_indices:
-        verifier.verify_encoding(idx)
+        verifier.verify_encoding(idx, set='train')
