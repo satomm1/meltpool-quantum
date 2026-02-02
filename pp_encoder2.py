@@ -11,8 +11,8 @@ import pickle
 
 from utils import compute_all_pp
 
-# PP_TO_USE = ['P', 'dX', 'dY', 'VX', 'VY', 'V', 'AX', 'AY', 'A', 'ED']  # Process parameters to use
-PP_TO_USE = ['P', 'dX', 'dY', 'VX', 'VY', 'V', 'ED']  # Process parameters to use
+PP_TO_USE = ['P', 'dX', 'dY', 'VX', 'VY', 'V', 'AX', 'AY', 'A', 'ED']  # Process parameters to use
+# PP_TO_USE = ['P', 'dX', 'dY', 'VX', 'VY', 'V', 'ED']  # Process parameters to use
 dt = 0.00001  # Time step between each point in seconds, i.e., 10 microseconds
 
 class PPEncoder2:
@@ -84,26 +84,41 @@ class PPEncoder2:
             dataset_multiple = 50  # Each data point consists of 50 rows
 
         if resume:
-            # mode = 'r+'  # Resume existing memmaps
-            # # Check the memmaps actually exist
-            # if not os.path.exists(os.path.join(self.data_processed_directory, f'train_data_quantum_{mmap_names}.mmap')):
-            #     raise FileNotFoundError("Train memmap file not found for resuming.")
-            try:
-                self.train_array = np.load(os.path.join(self.data_processed_directory, f'train_data_quantum_{mmap_names}.npy'))
-            except FileNotFoundError:
-                self.train_array = np.zeros((int(self.train_size * dataset_multiple), int(num_qubits*3)), dtype=np.float32)
-            try:
-                self.val_array = np.load(os.path.join(self.data_processed_directory, f'val_data_quantum_{mmap_names}.npy'))
-            except FileNotFoundError:
-                self.val_array = np.zeros((int(self.val_size * dataset_multiple), int(num_qubits*3)), dtype=np.float32)
-                np.save(os.path.join(self.data_processed_directory, f'val_data_quantum_{mmap_names}.npy'), self.val_array)
-            try:
-                self.test_array = np.load(os.path.join(self.data_processed_directory, f'test_data_quantum_{mmap_names}.npy'))
-            except FileNotFoundError:
-                self.test_array = np.zeros((int(self.test_size * dataset_multiple), int(num_qubits*3)), dtype=np.float32)
-                np.save(os.path.join(self.data_processed_directory, f'test_data_quantum_{mmap_names}.npy'), self.test_array)
+            if merge_together:
+                try:
+                    self.train_array = np.load(os.path.join(self.data_processed_directory, f'train_data_quantum_{mmap_names}.npy'))
+                except FileNotFoundError:
+                    self.train_array = np.zeros((int(self.train_size * dataset_multiple), int(num_qubits*3)), dtype=np.float32)
+                try:
+                    self.val_array = np.load(os.path.join(self.data_processed_directory, f'val_data_quantum_{mmap_names}.npy'))
+                except FileNotFoundError:
+                    self.val_array = np.zeros((int(self.val_size * dataset_multiple), int(num_qubits*3)), dtype=np.float32)
+                    np.save(os.path.join(self.data_processed_directory, f'val_data_quantum_{mmap_names}.npy'), self.val_array)
+                try:
+                    self.test_array = np.load(os.path.join(self.data_processed_directory, f'test_data_quantum_{mmap_names}.npy'))
+                except FileNotFoundError:
+                    self.test_array = np.zeros((int(self.test_size * dataset_multiple), int(num_qubits*3)), dtype=np.float32)
+                    np.save(os.path.join(self.data_processed_directory, f'test_data_quantum_{mmap_names}.npy'), self.test_array)
+            else:  # files are big so use mmaps
+                mode = 'r+'  # Resume existing memmaps
+                # Check the memmaps actually exist
+                try:
+                    self.train_mmap = np.memmap(filename=os.path.join(self.data_processed_directory, f'train_data_quantum_{mmap_names}.mmap'),
+                                                mode=mode,
+                                                dtype='float32',
+                                                shape=(int(self.train_size * dataset_multiple), int(num_qubits*3)))
+                    print("Train shape: ", (int(self.train_size * dataset_multiple), int(num_qubits*3)))
+                    self.val_mmap = np.memmap(filename=os.path.join(self.data_processed_directory, f'val_data_quantum_{mmap_names}.mmap'),
+                                                mode=mode,
+                                                dtype='float32',
+                                                shape=(int(self.val_size * dataset_multiple), int(num_qubits*3)))
+                    self.test_mmap = np.memmap(filename=os.path.join(self.data_processed_directory, f'test_data_quantum_{mmap_names}.mmap'),
+                                                mode=mode,
+                                                dtype='float32',
+                                                shape=(int(self.test_size * dataset_multiple), int(num_qubits*3)))
+                except FileNotFoundError:
+                    raise FileNotFoundError("One of train/val/test memmap file not found. Cannot resume.")
         else:  # Start from scratch
-            # mode = 'w+'
             # Ensure user wants to do this because the following will overwrite existing memmaps
             print(f"Preparing to create new arrays for train/val/test sets with name: {mmap_names}")
             user_input = input("Are you sure you want to overwrite existing memmaps? (y/n): ")
@@ -112,28 +127,30 @@ class PPEncoder2:
                 exit(0)
             print("Creating memmaps...")
 
-            self.train_array = np.zeros((int(self.train_size * dataset_multiple), int(num_qubits*3)), dtype=np.float32)
-            self.val_array = np.zeros((int(self.val_size * dataset_multiple), int(num_qubits*3)), dtype=np.float32)
-            self.test_array = np.zeros((int(self.test_size * dataset_multiple), int(num_qubits*3)), dtype=np.float32)
+            if merge_together:
+                self.train_array = np.zeros((int(self.train_size * dataset_multiple), int(num_qubits*3)), dtype=np.float32)
+                self.val_array = np.zeros((int(self.val_size * dataset_multiple), int(num_qubits*3)), dtype=np.float32)
+                self.test_array = np.zeros((int(self.test_size * dataset_multiple), int(num_qubits*3)), dtype=np.float32)
 
-            # Save the arrays to npy files
-            np.save(os.path.join(self.data_processed_directory, f'train_data_quantum_{mmap_names}.npy'), self.train_array)
-            np.save(os.path.join(self.data_processed_directory, f'val_data_quantum_{mmap_names}.npy'), self.val_array)
-            np.save(os.path.join(self.data_processed_directory, f'test_data_quantum_{mmap_names}.npy'), self.test_array)
-
-        # # Create memmaps for quantum train/val/test datasets
-        # self.train_mmap = np.memmap(filename=os.path.join(self.data_processed_directory, f'train_data_quantum_{mmap_names}.mmap'),
-        #                             mode=mode,
-        #                             dtype='float32',
-        #                             shape=(int(self.train_size * dataset_multiple), int(num_qubits*3)))
-        # self.val_mmap = np.memmap(filename=os.path.join(self.data_processed_directory, f'val_data_quantum_{mmap_names}.mmap'),
-        #                           mode=mode,
-        #                           dtype='float32',
-        #                           shape=(int(self.val_size * dataset_multiple), int(num_qubits*3)))
-        # self.test_mmap = np.memmap(filename=os.path.join(self.data_processed_directory, f'test_data_quantum_{mmap_names}.mmap'),
-        #                            mode=mode,
-        #                            dtype='float32',
-        #                            shape=(int(self.test_size * dataset_multiple), int(num_qubits*3)))
+                # Save the arrays to npy files
+                np.save(os.path.join(self.data_processed_directory, f'train_data_quantum_{mmap_names}.npy'), self.train_array)
+                np.save(os.path.join(self.data_processed_directory, f'val_data_quantum_{mmap_names}.npy'), self.val_array)
+                np.save(os.path.join(self.data_processed_directory, f'test_data_quantum_{mmap_names}.npy'), self.test_array)
+            else: # File is big so use memmaps
+                # Create memmaps for quantum train/val/test datasets
+                mode = 'w+'
+                self.train_mmap = np.memmap(filename=os.path.join(self.data_processed_directory, f'train_data_quantum_{mmap_names}.mmap'),
+                                            mode=mode,
+                                            dtype='float32',
+                                            shape=(int(self.train_size * dataset_multiple), int(num_qubits*3)))
+                self.val_mmap = np.memmap(filename=os.path.join(self.data_processed_directory, f'val_data_quantum_{mmap_names}.mmap'),
+                                          mode=mode,
+                                          dtype='float32',
+                                          shape=(int(self.val_size * dataset_multiple), int(num_qubits*3)))
+                self.test_mmap = np.memmap(filename=os.path.join(self.data_processed_directory, f'test_data_quantum_{mmap_names}.mmap'),
+                                           mode=mode,
+                                           dtype='float32',
+                                           shape=(int(self.test_size * dataset_multiple), int(num_qubits*3)))
 
         # Compute mean and std dev for each process parameter across all training files
         # (Requires the processing from process_pp_files2.py to have already been completed)
@@ -420,18 +437,24 @@ class PPEncoder2:
         if set == 'train':
             file_to_process = self.train_file
             size_to_process = self.train_size
-            # mmap_to_use = self.train_mmap
-            array_to_use = self.train_array
+            if self.merge_together:
+                array_to_use = self.train_array
+            else:
+                array_to_use = self.train_mmap
         elif set == 'val':
             file_to_process = self.val_file
             size_to_process = self.val_size
-            # mmap_to_use = self.val_mmap
-            array_to_use = self.val_array
+            if self.merge_together:
+                array_to_use = self.val_array
+            else:
+                array_to_use = self.val_mmap
         else:  # test
             file_to_process = self.test_file
             size_to_process = self.test_size
-            # mmap_to_use = self.test_mmap
-            array_to_use = self.test_array
+            if self.merge_together:
+                array_to_use = self.test_array
+            else:
+                array_to_use = self.test_mmap
 
         prev_layer_num = None
         data = None
@@ -449,7 +472,10 @@ class PPEncoder2:
                     with open(os.path.join(self.data_processed_directory, f'encoding_status_{self.mmap_names}.pkl'), 'wb') as status_file:
                         pickle.dump(status_data, status_file)
                     # save the array to npy file as well
-                    np.save(os.path.join(self.data_processed_directory, f'{set}_data_quantum_{self.mmap_names}.npy'), array_to_use)
+                    if self.merge_together:
+                        np.save(os.path.join(self.data_processed_directory, f'{set}_data_quantum_{self.mmap_names}.npy'), array_to_use)
+                    else:  # flush the memmap
+                        array_to_use.flush()
 
                 layer_num, image_num= map(int, line.strip().split(','))
 
@@ -492,20 +518,19 @@ class PPEncoder2:
                     self.assign_pps(pp_values)
                     result = self.run_circuit()
                     quantum_row_data[i] = result
-                # mmap_to_use[current_index:current_index + row_data.shape[0], :] = quantum_row_data
                 array_to_use[current_index:current_index + row_data.shape[0], :] = quantum_row_data
                 current_index += row_data.shape[0]
-                # mmap_to_use.flush()
 
         # Final save of status after processing the entire set
         status_data[f'{set}_lines_processed'] = size_to_process
         status_data[f'{set}_current_index'] = current_index
         with open(os.path.join(self.data_processed_directory, f'encoding_status_{self.mmap_names}.pkl'), 'wb') as status_file:
             pickle.dump(status_data, status_file)
-        # save the array to npy file as well
-        np.save(os.path.join(self.data_processed_directory, f'{set}_data_quantum_{self.mmap_names}.npy'), array_to_use)
-
-        # mmap_to_use.flush()
+        # save the final array as well
+        if self.merge_together:
+            np.save(os.path.join(self.data_processed_directory, f'{set}_data_quantum_{self.mmap_names}.npy'), array_to_use)
+        else:
+            array_to_use.flush()
 
     def encode_pps(self):
         """
@@ -548,11 +573,6 @@ class PPEncoder2:
         self.process_set('train', train_lines_processed, train_current_index, status_data)
         self.process_set('val', val_lines_processed, val_current_index, status_data)
         self.process_set('test', test_lines_processed, test_current_index, status_data)
-
-        # Final flush to ensure all data is written
-        # self.train_mmap.flush()
-        # self.val_mmap.flush()
-        # self.test_mmap.flush()
 
         print("Processing complete.")
         print("\n\nFind the processed data in:", self.data_processed_directory)
@@ -955,8 +975,8 @@ class PPEncoder:
 
 class EncoderVerifier:
 
-    def __init__(self, encoder: PPEncoder, set='train'):
-        num_qubits = 118
+    def __init__(self, encoder: PPEncoder, set='train', merge_together: bool = True, name: str = "subset7_50", num_qubits: int = 118):
+        self.merge_together = merge_together
 
         self.train_file = "./process_parameters/train_indices_subset.txt"
         self.train_size = sum(1 for line in open(self.train_file))
@@ -968,14 +988,34 @@ class EncoderVerifier:
         self.test_size = sum(1 for line in open(self.test_file))
 
         # Load the trained data memmap
-        train_npy_file = "./process_parameters/train_data_quantum_subset7_50.npy"
-        self.train_array = np.load(train_npy_file)
+        if merge_together:
+            train_npy_file = f"./process_parameters/train_data_quantum_{name}.npy"
+            self.train_array = np.load(train_npy_file)
 
-        val_npy_file = "./process_parameters/val_data_quantum_subset7_50.npy"
-        self.val_array = np.load(val_npy_file)
+            val_npy_file = f"./process_parameters/val_data_quantum_{name}.npy"
+            self.val_array = np.load(val_npy_file)
 
-        test_npy_file = "./process_parameters/test_data_quantum_subset7_50.npy"
-        self.test_array = np.load(test_npy_file)
+            test_npy_file = f"./process_parameters/test_data_quantum_{name}.npy"
+            self.test_array = np.load(test_npy_file)
+        else:
+            train_mmap_file = f"./process_parameters/train_data_quantum_{name}.mmap"
+            self.train_array = np.memmap(filename=train_mmap_file,
+                                        mode='r',
+                                        dtype='float32',
+                                        shape=(self.train_size * 50, num_qubits * 3))
+            print("Verifier train shape: ", (self.train_size * 50, num_qubits * 3))
+
+            val_mmap_file = f"./process_parameters/val_data_quantum_{name}.mmap"
+            self.val_array = np.memmap(filename=val_mmap_file,
+                                      mode='r',
+                                      dtype='float32',
+                                      shape=(self.val_size * 50, num_qubits * 3))
+
+            test_mmap_file = f"./process_parameters/test_data_quantum_{name}.mmap"
+            self.test_array = np.memmap(filename=test_mmap_file,
+                                       mode='r',
+                                       dtype='float32',
+                                       shape=(self.test_size * 50, num_qubits * 3))
 
         with open(os.path.join('./process_parameters/pp_mean_std_values.pkl'), 'rb') as f:
             mean_std_data = pickle.load(f)
@@ -1042,16 +1082,31 @@ class EncoderVerifier:
         row_data = row_data.values
 
         # Re-encode the data using the encoder
-        self.encoder.assign_pps(row_data.flatten(order='F').tolist())
+        if self.merge_together:
+            self.encoder.assign_pps(row_data.flatten(order='F').tolist())
+        else:
+            self.encoder.assign_pps(row_data[-1, :].tolist())  # Only encode the last row
         re_encoded_data = self.encoder.run_circuit()
 
         # Extract the stored encoded data
         if set == 'train':
-            stored_data = self.train_array[training_number - self.num_layer1_entries_train, :]
+            if self.merge_together:
+                stored_data = self.train_array[training_number - self.num_layer1_entries_train, :]
+            else:
+                stored_data = self.train_array[(training_number - self.num_layer1_entries_train) * 50 : (training_number - self.num_layer1_entries_train + 1) * 50 , :]
+                stored_data = stored_data[-1, :]  # Only compare the last row
         elif set == 'val':
-            stored_data = self.val_array[training_number - self.num_layer1_entries_val, :]
+            if self.merge_together:
+                stored_data = self.val_array[training_number - self.num_layer1_entries_val, :]
+            else:
+                stored_data = self.val_array[(training_number - self.num_layer1_entries_val) * 50: (training_number - self.num_layer1_entries_val + 1) * 50, :]
+                stored_data = stored_data[-1, :]  # Only compare the last row
         else:  # test
-            stored_data = self.test_array[training_number - self.num_layer1_entries_test, :]
+            if self.merge_together:
+                stored_data = self.test_array[training_number - self.num_layer1_entries_test, :]
+            else:
+                stored_data = self.test_array[(training_number - self.num_layer1_entries_test) * 50: (training_number - self.num_layer1_entries_test + 1) * 50, :]
+                stored_data = stored_data[-1, :]  # Only compare the last row
 
         # Compare the re-encoded data to the stored data
         if np.allclose(re_encoded_data, stored_data, atol=1e-5):
@@ -1063,8 +1118,9 @@ class EncoderVerifier:
 
 
 if __name__ == "__main__":
-    isotropic = False
-    merge = True
+    isotropic = True
+    merge = False
+    subset_name = "subsetiso10"
 
     if merge:
         num_pps = len(PP_TO_USE)*50  # Total number of process parameters to encode
@@ -1080,7 +1136,7 @@ if __name__ == "__main__":
     print("Number of qubits:", num_qubits)
 
     encoder = PPEncoder2(num_qubits=num_qubits, num_pps=num_pps, num_blocks=1, pp_directory='./process_parameters/XYPT_commands/', resume=True,
-                         merge_together=merge, isotropic=isotropic)
+                         merge_together=merge, isotropic=isotropic, mmap_names=subset_name)
     encoder.add_parameterized_rotations()
 
     # Example usage with no data
@@ -1098,11 +1154,17 @@ if __name__ == "__main__":
     encoder.add_parameterized_rotations()
     # encoder.display_circuit()
 
-    verifier = EncoderVerifier(encoder)
+    verifier = EncoderVerifier(encoder, num_qubits=num_qubits, merge_together=merge, name=subset_name)
     
     # Set seed
     # np.random.seed(8878)
-    random_indices = np.random.choice(verifier.train_size, size=10, replace=False)
-    random_indices = [439, 10000, 20000, 30000, 40000,50000, 60000, 70000]
+    print("evaluating train")
+    random_indices = [439, 621, 10000, 20000, 40000, 60000, 80000, 100000, 120000, 140000, 160000, 165376]
     for idx in random_indices:
         verifier.verify_encoding(idx, set='train')
+
+    print("evaluating val/test")
+    random_indices = [439, 10000, 20000, 20670]
+    for idx in random_indices:
+        verifier.verify_encoding(idx, set='val')
+        verifier.verify_encoding(idx, set='test')
