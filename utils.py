@@ -5,6 +5,8 @@ import torch.nn.functional as F
 import numpy as np
 import pandas as pd
 
+PP_TO_USE_10 = ['P', 'dX', 'dY', 'VX', 'VY', 'V', 'AX', 'AY', 'A', 'ED']  # Process parameters to use
+PP_TO_USE_7 = ['P', 'dX', 'dY', 'VX', 'VY', 'V', 'ED']  # Process parameters to use
 dt = 0.00001  # Time step between each point in seconds, i.e., 10 microseconds
 
 def save_model(model: nn.Module, path: str):
@@ -104,3 +106,14 @@ def compute_all_pp(data):
     triggered_indices = data.index[data['T'] > 0].tolist()
 
     return data, triggered_indices
+
+def get_number_of_qubits(num_pps: int, is_isotropic: bool):
+    if is_isotropic:
+        print("Using isotropic encoding.")
+        num_qubits = num_pps + 1
+    else:
+        print("Using anisotropic encoding.")
+        num_qubits = np.ceil(num_pps / 3) + 1
+    print("Number of qubits:", num_qubits)
+
+    return int(num_qubits)

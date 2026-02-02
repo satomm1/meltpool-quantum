@@ -9,11 +9,7 @@ import tqdm
 import time
 import pickle
 
-from utils import compute_all_pp
-
-PP_TO_USE = ['P', 'dX', 'dY', 'VX', 'VY', 'V', 'AX', 'AY', 'A', 'ED']  # Process parameters to use
-# PP_TO_USE = ['P', 'dX', 'dY', 'VX', 'VY', 'V', 'ED']  # Process parameters to use
-dt = 0.00001  # Time step between each point in seconds, i.e., 10 microseconds
+from utils import *
 
 class PPEncoder2:
 
@@ -43,19 +39,18 @@ class PPEncoder2:
         self.num_blocks = num_blocks
         self.mmap_names = mmap_names
         self.resume = resume
+        self.merge_together = merge_together
 
         # Assert that the number of pp is a multiple of num_qubits-1
         if isotropic:
             assert num_pps % (num_qubits - 1) == 0, "Number of process parameters must be a multiple of num_qubits - 1"
         else:
-            assert num_qubits == np.ceil(num_pps / 3) + 1, "For anisotropic encoding, num_qubits must be adjusted to match num_pps"
+            assert num_qubits == np.ceil(num_pps / 3) + 1, \
+                "For anisotropic encoding, num_qubits must be adjusted to match num_pps"
 
         self.pp_directory = pp_directory
         self.pp_files = [f for f in os.listdir(pp_directory) if f.endswith('.csv')]
         self.num_files = len(self.pp_files)
-
-        self.mean_values = None
-        self.std_values = None
 
         self.data_processed_directory = data_processed_directory
         if not os.path.exists(self.data_processed_directory):
@@ -77,81 +72,86 @@ class PPEncoder2:
         self.val_size = sum(1 for line in open(self.val_file))
         self.test_size = sum(1 for line in open(self.test_file))
 
-        self.merge_together = merge_together
-        if merge_together:
+        if self.merge_together:
             dataset_multiple = 1  # Merge all data points into single encoding
         else:
             dataset_multiple = 50  # Each data point consists of 50 rows
+        # Create or load the numpy arrays or memmaps where encoded data will be stored
+        self.create_load_datafiles(dataset_multiple)
 
-        if resume:
-            if merge_together:
-                try:
-                    self.train_array = np.load(os.path.join(self.data_processed_directory, f'train_data_quantum_{mmap_names}.npy'))
-                except FileNotFoundError:
-                    self.train_array = np.zeros((int(self.train_size * dataset_multiple), int(num_qubits*3)), dtype=np.float32)
-                try:
-                    self.val_array = np.load(os.path.join(self.data_processed_directory, f'val_data_quantum_{mmap_names}.npy'))
-                except FileNotFoundError:
-                    self.val_array = np.zeros((int(self.val_size * dataset_multiple), int(num_qubits*3)), dtype=np.float32)
-                    np.save(os.path.join(self.data_processed_directory, f'val_data_quantum_{mmap_names}.npy'), self.val_array)
-                try:
-                    self.test_array = np.load(os.path.join(self.data_processed_directory, f'test_data_quantum_{mmap_names}.npy'))
-                except FileNotFoundError:
-                    self.test_array = np.zeros((int(self.test_size * dataset_multiple), int(num_qubits*3)), dtype=np.float32)
-                    np.save(os.path.join(self.data_processed_directory, f'test_data_quantum_{mmap_names}.npy'), self.test_array)
-            else:  # files are big so use mmaps
-                mode = 'r+'  # Resume existing memmaps
-                # Check the memmaps actually exist
-                try:
-                    self.train_mmap = np.memmap(filename=os.path.join(self.data_processed_directory, f'train_data_quantum_{mmap_names}.mmap'),
-                                                mode=mode,
-                                                dtype='float32',
-                                                shape=(int(self.train_size * dataset_multiple), int(num_qubits*3)))
-                    print("Train shape: ", (int(self.train_size * dataset_multiple), int(num_qubits*3)))
-                    self.val_mmap = np.memmap(filename=os.path.join(self.data_processed_directory, f'val_data_quantum_{mmap_names}.mmap'),
-                                                mode=mode,
-                                                dtype='float32',
-                                                shape=(int(self.val_size * dataset_multiple), int(num_qubits*3)))
-                    self.test_mmap = np.memmap(filename=os.path.join(self.data_processed_directory, f'test_data_quantum_{mmap_names}.mmap'),
-                                                mode=mode,
-                                                dtype='float32',
-                                                shape=(int(self.test_size * dataset_multiple), int(num_qubits*3)))
-                except FileNotFoundError:
-                    raise FileNotFoundError("One of train/val/test memmap file not found. Cannot resume.")
-        else:  # Start from scratch
-            # Ensure user wants to do this because the following will overwrite existing memmaps
-            print(f"Preparing to create new arrays for train/val/test sets with name: {mmap_names}")
-            user_input = input("Are you sure you want to overwrite existing memmaps? (y/n): ")
-            if user_input.lower() != 'y':
-                print("Operation cancelled by user.")
-                exit(0)
-            print("Creating memmaps...")
+        # Get mean/std values for the process parameters
+        self.mean_values = None
+        self.std_values = None
+        self.compute_mean_std_values()
 
-            if merge_together:
-                self.train_array = np.zeros((int(self.train_size * dataset_multiple), int(num_qubits*3)), dtype=np.float32)
-                self.val_array = np.zeros((int(self.val_size * dataset_multiple), int(num_qubits*3)), dtype=np.float32)
-                self.test_array = np.zeros((int(self.test_size * dataset_multiple), int(num_qubits*3)), dtype=np.float32)
+        # Initialize the circuit
+        self.num_qubits = int(num_qubits)
+        self.num_pps = int(num_pps)
+        self.alpha = alpha
+        self.is_isotropic = isotropic
+        self.circuit = None
+        self.bc = None
+        self.alpha_param = None
+        self.estimator = None
+        self.parameters = None
+        self.init_circuit()  # Initialize the quantum circuit and backend
+        self.perform_fiducial_init()  # Initialize the fiducial state
 
-                # Save the arrays to npy files
-                np.save(os.path.join(self.data_processed_directory, f'train_data_quantum_{mmap_names}.npy'), self.train_array)
-                np.save(os.path.join(self.data_processed_directory, f'val_data_quantum_{mmap_names}.npy'), self.val_array)
-                np.save(os.path.join(self.data_processed_directory, f'test_data_quantum_{mmap_names}.npy'), self.test_array)
-            else: # File is big so use memmaps
-                # Create memmaps for quantum train/val/test datasets
-                mode = 'w+'
-                self.train_mmap = np.memmap(filename=os.path.join(self.data_processed_directory, f'train_data_quantum_{mmap_names}.mmap'),
-                                            mode=mode,
-                                            dtype='float32',
-                                            shape=(int(self.train_size * dataset_multiple), int(num_qubits*3)))
-                self.val_mmap = np.memmap(filename=os.path.join(self.data_processed_directory, f'val_data_quantum_{mmap_names}.mmap'),
-                                          mode=mode,
-                                          dtype='float32',
-                                          shape=(int(self.val_size * dataset_multiple), int(num_qubits*3)))
-                self.test_mmap = np.memmap(filename=os.path.join(self.data_processed_directory, f'test_data_quantum_{mmap_names}.mmap'),
-                                           mode=mode,
-                                           dtype='float32',
-                                           shape=(int(self.test_size * dataset_multiple), int(num_qubits*3)))
+    def init_circuit(self):
+        """
+        Initialize the quantum circuit and estimator backend.
+        """
+        self.circuit = QuantumCircuit(self.num_qubits)
+        self.bc = None  # Placeholder for the bound circuit
+        self.alpha_param = Parameter("α")  # Scaling factor for angle rotations
 
+        # Initialize the simulator using Aer's Estimator V2
+        run_options = {}
+        backend_options = {"method": "matrix_product_state"}
+        self.estimator = Estimator(options={
+            "run_options": run_options,
+            "backend_options": backend_options
+        })
+
+        # Establish the parameters
+        self.parameters = ParameterVector("pp", length=self.num_pps)
+
+    def perform_fiducial_init(self):
+        """
+        Initialize the fiducial state of the qubits
+        These rotations put each qubit in a uniformly random state on the Bloch sphere
+        """
+        # Always perform the sampling to allow for reproducibility
+
+        # To sample theta randomly, have to sample z = cos(theta) uniformly from -1 to 1
+        # because otherwise the distribution will be biased towards the poles.
+        u = np.random.uniform(0, 1, self.num_qubits)
+
+        # Sample phi uniformly from 0 to 2pi
+        phi = np.random.uniform(0, 2 * np.pi, self.num_qubits)
+        # First see if we have stored the random angles already
+        # The fiducial angle file depends on the encoding paramters (merged/isotropic/num_pps)
+        fiducial_file = f"fiducial_angles_{'iso' if self.is_isotropic else ''}{self.num_pps}{'_50' if self.merge_together else ''}.pkl"
+        if os.path.exists(os.path.join(self.data_processed_directory, fiducial_file)):
+            with open(os.path.join(self.data_processed_directory, fiducial_file), 'rb') as f:
+                angles_data = pickle.load(f)
+                theta = angles_data['theta']
+                phi = angles_data['phi']
+        else:
+            # Compute the theta from random z sampling
+            z = 1 - 2 * u
+            theta = np.arccos(z)
+
+            # Save the angles for future reference
+            with open(os.path.join(self.data_processed_directory, fiducial_file), 'wb') as f:
+                pickle.dump({'theta': theta, 'phi': phi}, f)
+
+        # Actually apply the rotations to initialize the fiducial state
+        for i in range(self.num_qubits):
+            self.circuit.ry(theta[i], i)
+            self.circuit.rz(phi[i], i)
+
+    def compute_mean_std_values(self):
         # Compute mean and std dev for each process parameter across all training files
         # (Requires the processing from process_pp_files2.py to have already been completed)
         if not os.path.exists(os.path.join(self.data_processed_directory, 'pp_mean_std_values.pkl')):
@@ -164,43 +164,75 @@ class PPEncoder2:
                 self.mean_values = mean_std_data['mean_values']
                 self.std_values = mean_std_data['std_values']
 
-        # Initialize the circuit
-        self.num_qubits = int(num_qubits)
+    def create_load_datafiles(self, dataset_multiple):
+        if self.resume:
+            if self.merge_together:
+                try:
+                    self.train_array = np.load(os.path.join(self.data_processed_directory, f'train_data_quantum_{self.mmap_names}.npy'))
+                except FileNotFoundError:
+                    self.train_array = np.zeros((int(self.train_size * dataset_multiple), int(num_qubits*3)), dtype=np.float32)
+                try:
+                    self.val_array = np.load(os.path.join(self.data_processed_directory, f'val_data_quantum_{self.mmap_names}.npy'))
+                except FileNotFoundError:
+                    self.val_array = np.zeros((int(self.val_size * dataset_multiple), int(num_qubits*3)), dtype=np.float32)
+                    np.save(os.path.join(self.data_processed_directory, f'val_data_quantum_{self.mmap_names}.npy'), self.val_array)
+                try:
+                    self.test_array = np.load(os.path.join(self.data_processed_directory, f'test_data_quantum_{self.mmap_names}.npy'))
+                except FileNotFoundError:
+                    self.test_array = np.zeros((int(self.test_size * dataset_multiple), int(num_qubits*3)), dtype=np.float32)
+                    np.save(os.path.join(self.data_processed_directory, f'test_data_quantum_{self.mmap_names}.npy'), self.test_array)
+            else:  # files are big so use mmaps
+                mode = 'r+'  # Resume existing memmaps
+                # Check the memmaps actually exist
+                try:
+                    self.train_mmap = np.memmap(filename=os.path.join(self.data_processed_directory, f'train_data_quantum_{self.mmap_names}.mmap'),
+                                                mode=mode,
+                                                dtype='float32',
+                                                shape=(int(self.train_size * dataset_multiple), int(num_qubits*3)))
+                    print("Train shape: ", (int(self.train_size * dataset_multiple), int(num_qubits*3)))
+                    self.val_mmap = np.memmap(filename=os.path.join(self.data_processed_directory, f'val_data_quantum_{self.mmap_names}.mmap'),
+                                                mode=mode,
+                                                dtype='float32',
+                                                shape=(int(self.val_size * dataset_multiple), int(num_qubits*3)))
+                    self.test_mmap = np.memmap(filename=os.path.join(self.data_processed_directory, f'test_data_quantum_{self.mmap_names}.mmap'),
+                                                mode=mode,
+                                                dtype='float32',
+                                                shape=(int(self.test_size * dataset_multiple), int(num_qubits*3)))
+                except FileNotFoundError:
+                    raise FileNotFoundError("One of train/val/test memmap file not found. Cannot resume.")
+        else:  # Start from scratch
+            # Ensure user wants to do this because the following will overwrite existing memmaps
+            print(f"Preparing to create new arrays for train/val/test sets with name: {self.mmap_names}")
+            user_input = input("Are you sure you want to overwrite existing memmaps? (y/n): ")
+            if user_input.lower() != 'y':
+                print("Operation cancelled by user.")
+                exit(0)
+            print("Creating memmaps...")
 
-        self.circuit = QuantumCircuit(self.num_qubits)
-        self.bc = None  # Placeholder for the bound circuit
+            if self.merge_together:
+                self.train_array = np.zeros((int(self.train_size * dataset_multiple), int(num_qubits*3)), dtype=np.float32)
+                self.val_array = np.zeros((int(self.val_size * dataset_multiple), int(num_qubits*3)), dtype=np.float32)
+                self.test_array = np.zeros((int(self.test_size * dataset_multiple), int(num_qubits*3)), dtype=np.float32)
 
-        self.alpha = alpha
-        self.alpha_param = Parameter("α")  # Scaling factor for angle rotations
-
-        # Initialize the simulator using Aer's Estimator V2
-        run_options = {}
-        backend_options = {"method": "matrix_product_state"}
-        self.estimator = Estimator(options={
-            "run_options": run_options, 
-            "backend_options": backend_options
-            })
-
-        # Establish the parameters
-        self.parameters = ParameterVector("pp", length=num_pps)
-        self.is_isotropic = isotropic
-
-        # Initialize the fiducial state of the qubits
-        # These rotations put each qubit in a uniformly random state on the Bloch sphere
-
-        # To sample theta randomly, have to sample z = cos(theta) uniformly from -1 to 1
-        # because otherwise the distribution will be biased towards the poles.
-        u = np.random.uniform(0, 1, self.num_qubits)
-        z = 1 - 2 * u
-        theta = np.arccos(z)
-
-        # Sample phi uniformly from 0 to 2pi
-        phi = np.random.uniform(0, 2 * np.pi, self.num_qubits)
-
-        # Actually apply the rotations to initialize the fiducial state
-        for i in range(self.num_qubits):
-            self.circuit.ry(theta[i], i)
-            self.circuit.rz(phi[i], i)
+                # Save the arrays to npy files
+                np.save(os.path.join(self.data_processed_directory, f'train_data_quantum_{self.mmap_names}.npy'), self.train_array)
+                np.save(os.path.join(self.data_processed_directory, f'val_data_quantum_{self.mmap_names}.npy'), self.val_array)
+                np.save(os.path.join(self.data_processed_directory, f'test_data_quantum_{self.mmap_names}.npy'), self.test_array)
+            else: # File is big so use memmaps
+                # Create memmaps for quantum train/val/test datasets
+                mode = 'w+'
+                self.train_mmap = np.memmap(filename=os.path.join(self.data_processed_directory, f'train_data_quantum_{self.mmap_names}.mmap'),
+                                            mode=mode,
+                                            dtype='float32',
+                                            shape=(int(self.train_size * dataset_multiple), int(num_qubits*3)))
+                self.val_mmap = np.memmap(filename=os.path.join(self.data_processed_directory, f'val_data_quantum_{self.mmap_names}.mmap'),
+                                          mode=mode,
+                                          dtype='float32',
+                                          shape=(int(self.val_size * dataset_multiple), int(num_qubits*3)))
+                self.test_mmap = np.memmap(filename=os.path.join(self.data_processed_directory, f'test_data_quantum_{self.mmap_names}.mmap'),
+                                           mode=mode,
+                                           dtype='float32',
+                                           shape=(int(self.test_size * dataset_multiple), int(num_qubits*3)))
 
     def get_subsets_of_data(self, percent=0.2):
         """
@@ -492,24 +524,7 @@ class PPEncoder2:
                     data, triggered_indexes = compute_all_pp(data)
 
                 idx = triggered_indexes[image_num]
-
-                # Quantumly encode this data row and the previous 49 rows for a total of 50 rows
-                row_data = data.iloc[max(0, idx-49):idx+1]
-                row_data = row_data[PP_TO_USE]
-
-                # Normalize the data so can be used for quantum rotations
-                for param in PP_TO_USE:
-                    mean = self.mean_values[param]
-                    std = self.std_values[param]
-                    row_data[param] = 2 * np.pi * np.tanh((row_data[param] - mean) / std / 3)  # 3-sigma normalization
-
-                if self.merge_together:
-                    # Merge all 50 rows into a single encoding by flattening the data
-                    # We keep the same data next to each other (i.e. first all P values, then all dX values, etc)
-                    row_data = row_data.values.flatten(order='F').reshape(1, -1)
-                else:
-                    # Change to numpy array for easier indexing later
-                    row_data = row_data.values
+                row_data = self.extract_row_data(data, idx)
 
                 # Encode each row in the quantum circuit and store the results in the memmap
                 quantum_row_data = np.zeros((row_data.shape[0], self.num_qubits*3))
@@ -576,6 +591,35 @@ class PPEncoder2:
 
         print("Processing complete.")
         print("\n\nFind the processed data in:", self.data_processed_directory)
+
+    def extract_row_data(self, data, idx, pps_to_use):
+        """
+        Extract the row data from the data structure at the given index.
+
+        Args:
+            data: data structure containing the data (pd df)
+            idx: Index of the row to extract (int)
+        Returns:
+            Extracted row data (np.ndarray)
+        """
+        # Quantumly encode this data row and the previous 49 rows for a total of 50 rows
+        row_data = data.iloc[max(0, idx - 49):idx + 1]
+        row_data = row_data[pps_to_use]
+
+        # Normalize the data so can be used for quantum rotations
+        for param in pps_to_use:
+            mean = self.mean_values[param]
+            std = self.std_values[param]
+            row_data[param] = 2 * np.pi * np.tanh((row_data[param] - mean) / std / 3)  # 3-sigma normalization
+
+        if self.merge_together:
+            # Merge all 50 rows into a single encoding by flattening the data
+            # We keep the same data next to each other (i.e. first all P values, then all dX values, etc.)
+            row_data = row_data.values.flatten(order='F').reshape(1, -1)
+        else:
+            # Change to numpy array for easier indexing later
+            row_data = row_data.values
+        return row_data
 
 def merge_train_mmaps(num_qubits, split_index=100000):
     train_file_1 = "./process_parameters/train_data_quantum_subset_0_100k.mmap"
@@ -1118,22 +1162,24 @@ class EncoderVerifier:
 
 
 if __name__ == "__main__":
-    isotropic = True
-    merge = False
-    subset_name = "subsetiso10"
+    isotropic = False
+    merge = True
+    num_pps = 10
+
+    if num_pps == 7:
+        PP_TO_USE = PP_TO_USE_7
+    elif num_pps == 10:
+        PP_TO_USE = PP_TO_USE_10
+    else:
+        raise ValueError("num_pps must be either 7 or 10")
 
     if merge:
         num_pps = len(PP_TO_USE)*50  # Total number of process parameters to encode
     else:
         num_pps = len(PP_TO_USE)
 
-    if isotropic:
-        print("Using isotropic encoding.")
-        num_qubits = num_pps + 1
-    else:
-        print("Using anisotropic encoding.")
-        num_qubits = np.ceil(num_pps / 3) + 1
-    print("Number of qubits:", num_qubits)
+    num_qubits = get_number_of_qubits(num_pps, isotropic)
+    subset_name = f"subset{'iso' if isotropic else ''}{len(PP_TO_USE)}{"_50" if merge else ""}"
 
     encoder = PPEncoder2(num_qubits=num_qubits, num_pps=num_pps, num_blocks=1, pp_directory='./process_parameters/XYPT_commands/', resume=True,
                          merge_together=merge, isotropic=isotropic, mmap_names=subset_name)
