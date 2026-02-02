@@ -23,7 +23,9 @@ class MachineParameterDataset(Dataset):
     """
     Custom Dataset for loading machine parameter sequences and their target latent vectors.
     """
-    def __init__(self, mmap_location: str, index_location: str, target_latent_vectors_location: str, data_type: str = 'classical'):
+    def __init__(self, mmap_location: str, index_location: str,
+                 target_latent_vectors_location: str, data_type: str = 'classical',
+                 num_pps_to_use: int = 10, merged: bool = False):
         """
         Args:
             mmap_location (str): Path to the memory-mapped file containing the data.
@@ -31,6 +33,8 @@ class MachineParameterDataset(Dataset):
         """
         if data_type not in ['classical', 'quantum']:
             raise ValueError("data_type must be either 'classical' or 'quantum'")
+        self.num_pps_to_use = num_pps_to_use
+        self.merged = merged
 
         self.data_type = data_type
         # Set data length based on data type
@@ -56,13 +60,16 @@ class MachineParameterDataset(Dataset):
 
     def __getitem__(self, idx):
         # Get the sequence indices and target index from the index map
-        # layer_num, image_num, row_num = self.index_map[idx]
-        # pp = self.X[row_num:row_num + 50]  # Sequence of 50 time steps
-        # pp_indx, target_indx = self.index_map[idx]
-        # pp = self.X[pp_indx:pp_indx + 50]  # Sequence of 50 time steps
         pp = self.X[idx*50:(idx+1)*50]  # Sequence of 50 time steps
         if self.data_type == 'classical':
             target = self.target_latent_vectors[idx]
+
+            if self.num_pps_to_use == 7:
+                # Select only the specified process parameters
+                pp = pp[:, [PP_TO_USE_10.index(pp_name) for pp_name in PP_TO_USE_7]]
+            if self.merged:
+                # Flatten the sequence into a single row
+                pp = pp.flatten()
         else:  # Quantum
             latent_idx = self.index_map[idx]
             target = self.target_latent_vectors[latent_idx]
@@ -398,7 +405,10 @@ if __name__ == "__main__":
             num_parameters = num_qubits * 3
     else:  # Classical
         print("Using classical process parameters.")
-        num_parameters = len(PP_TO_USE)  # Number of process parameters used
+        if nn_type == 'lstm':
+            num_parameters = len(PP_TO_USE)  # Number of process parameters used
+        elif nn_type == 'nn':
+            num_parameters = len(PP_TO_USE) * 50  # Flattened sequence length
 
     if not args.test_only:
         # Get train and validation datasets/dataloaders
@@ -435,17 +445,22 @@ if __name__ == "__main__":
                 )
         else:  # Classical
             # Create datasets and dataloaders
+
             train_dataset = MachineParameterDataset(
                 mmap_location="./process_parameters/train_data.mmap",
                 index_location="./process_parameters/train_data_index_map.pkl",
                 target_latent_vectors_location="./process_parameters/train_latent_vectors.pt",
-                data_type='classical'
+                data_type='classical',
+                num_pps_to_use=num_pps,
+                merged=True if nn_type == 'nn' else False
             )
             val_dataset = MachineParameterDataset(
                 mmap_location="./process_parameters/val_data.mmap",
                 index_location="./process_parameters/val_data_index_map.pkl",
                 target_latent_vectors_location="./process_parameters/val_latent_vectors.pt",
-                data_type='classical'
+                data_type='classical',
+                num_pps_to_use=num_pps,
+                merged=True if nn_type == 'nn' else False
             )
         train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
         val_loader = DataLoader(val_dataset, batch_size=batch_size, shuffle=False)
@@ -509,7 +524,9 @@ if __name__ == "__main__":
             mmap_location="./process_parameters/test_data.mmap",
             index_location="./process_parameters/test_data_index_map.pkl",
             target_latent_vectors_location="./process_parameters/test_latent_vectors.pt",
-            data_type='classical'
+            data_type='classical',
+            num_pps_to_use=num_pps,
+            merged=True if nn_type == 'nn' else False
         )
     test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=True)
 
