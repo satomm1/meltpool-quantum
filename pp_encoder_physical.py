@@ -269,9 +269,13 @@ class PPEncoderPhysical(PPEncoder2):
             row_data = self.extract_row_data(data, idx, PP_TO_USE)
 
             # Encode each row in the quantum circuit and store the results in the dictionary
-            # TODO: Actually implement, for now just add a row of dummy data
-            dummy_data = np.random.uniform(size=row_data.shape)
-            self.encoded_data[(layer_num, image_num)] = dummy_data
+            quantum_row_data = np.zeros((row_data.shape[0], self.num_qubits * 3))
+            for i, row in enumerate(row_data):
+                pp_values = row.tolist()
+                self.assign_pps(pp_values)
+                result = self.run_circuit()
+                quantum_row_data[i] = result
+            self.encoded_data[(layer_num, image_num)] = quantum_row_data
 
             # Save the data dictionary each time to ensure we never lose the data
             with open(self.datafile_path, 'wb') as f:
@@ -310,8 +314,10 @@ if __name__ == "__main__":
         num_pps = len(PP_TO_USE)*50  # Total number of process parameters to encode
     else:
         num_pps = len(PP_TO_USE)
+    print(f"Input size to quantum circuit: {num_pps}")
 
     num_qubits = get_number_of_qubits(num_pps, isotropic)
+    print(f"Output size from quantum circuit: {num_qubits*3}")
 
     encoder = PPEncoderPhysical(num_qubits=num_qubits, num_pps=num_pps, num_blocks=1,
                                 isotropic=isotropic, merge_together=merge,
