@@ -19,7 +19,8 @@ class PPEncoder2:
                  mmap_names: str = 'subset7_50',
                  merge_together: bool = True,
                  resume: bool = True,
-                 isotropic: bool = True):
+                 isotropic: bool = True,
+                 add_more: bool = False):
         """
         Initialize the PPEncoder with a quantum circuit and parameters.
         Starts the circuit in a (fixed) random fiducial state.
@@ -40,6 +41,7 @@ class PPEncoder2:
         self.mmap_names = mmap_names
         self.resume = resume
         self.merge_together = merge_together
+        self.num_qubits = int(num_qubits)
 
         # Assert that the number of pp is a multiple of num_qubits-1
         if isotropic:
@@ -65,7 +67,7 @@ class PPEncoder2:
         self.train_file = "./process_parameters/train_indices_subset.txt"
         self.val_file = "./process_parameters/val_indices_subset.txt"
         self.test_file = "./process_parameters/test_indices_subset.txt"
-        self.get_subsets_of_data(percent=0.2)
+        self.get_subsets_of_data(percent=0.5, add_more=add_more)
 
         # Size of dataset = number of rows in the files
         self.train_size = sum(1 for line in open(self.train_file))
@@ -85,7 +87,6 @@ class PPEncoder2:
         self.compute_mean_std_values()
 
         # Initialize the circuit
-        self.num_qubits = int(num_qubits)
         self.num_pps = int(num_pps)
         self.alpha = alpha
         self.is_isotropic = isotropic
@@ -169,15 +170,27 @@ class PPEncoder2:
             if self.merge_together:
                 try:
                     self.train_array = np.load(os.path.join(self.data_processed_directory, f'train_data_quantum_{self.mmap_names}.npy'))
+                    if self.train_array.shape[0] != int(self.train_size * dataset_multiple):
+                        # We need to add more rows to allow for the increased dataset size
+                        additional_rows = np.zeros((int(self.train_size * dataset_multiple) - self.train_array.shape[0], int(self.num_qubits*3)), dtype=np.float32)
+                        self.train_array = np.vstack((self.train_array, additional_rows))
                 except FileNotFoundError:
                     self.train_array = np.zeros((int(self.train_size * dataset_multiple), int(num_qubits*3)), dtype=np.float32)
                 try:
                     self.val_array = np.load(os.path.join(self.data_processed_directory, f'val_data_quantum_{self.mmap_names}.npy'))
+                    if self.val_array.shape[0] != int(self.val_size * dataset_multiple):
+                        # We need to add more rows to allow for the increased dataset size
+                        additional_rows = np.zeros((int(self.val_size * dataset_multiple) - self.val_array.shape[0], int(self.num_qubits*3)), dtype=np.float32)
+                        self.val_array = np.vstack((self.val_array, additional_rows))
                 except FileNotFoundError:
                     self.val_array = np.zeros((int(self.val_size * dataset_multiple), int(num_qubits*3)), dtype=np.float32)
                     np.save(os.path.join(self.data_processed_directory, f'val_data_quantum_{self.mmap_names}.npy'), self.val_array)
                 try:
                     self.test_array = np.load(os.path.join(self.data_processed_directory, f'test_data_quantum_{self.mmap_names}.npy'))
+                    if self.test_array.shape[0] != int(self.test_size * dataset_multiple):
+                        # We need to add more rows to allow for the increased dataset size
+                        additional_rows = np.zeros((int(self.test_size * dataset_multiple) - self.test_array.shape[0], int(self.num_qubits*3)), dtype=np.float32)
+                        self.test_array = np.vstack((self.test_array, additional_rows))
                 except FileNotFoundError:
                     self.test_array = np.zeros((int(self.test_size * dataset_multiple), int(num_qubits*3)), dtype=np.float32)
                     np.save(os.path.join(self.data_processed_directory, f'test_data_quantum_{self.mmap_names}.npy'), self.test_array)
@@ -234,13 +247,13 @@ class PPEncoder2:
                                            dtype='float32',
                                            shape=(int(self.test_size * dataset_multiple), int(num_qubits*3)))
 
-    def get_subsets_of_data(self, percent=0.2):
+    def get_subsets_of_data(self, percent=0.2, add_more=False):
         """
         Since time to encode will be long for this dataset, use a smaller subset for testing.
 
         Args:
             percent: Percentage of data to use for subset (float)
-
+            add_more: If True, will add more data to existing subset files (bool)
         Returns:
             None
         """
@@ -252,33 +265,57 @@ class PPEncoder2:
         subset_val_size = int(original_val_size * percent)
         subset_test_size = int(original_test_size * percent)
 
-        # For reproducibility
-        np.random.seed(14651)
+        if add_more:
+            # Read existing subset files to determine how many lines are already present
+            existing_train_size = sum(1 for _ in open(self.train_file))
+            existing_val_size = sum(1 for _ in open(self.val_file))
+            existing_test_size = sum(1 for _ in open(self.test_file))
 
-        # Create subset train file
-        # Randomly select subset_train_size lines from full_train_file
-        with open(self.full_train_file, 'r') as f:
+            if subset_train_size < existing_train_size or subset_val_size < existing_val_size or subset_test_size < existing_test_size:
+                raise ValueError("Subset size to add is smaller than existing subset size.")
+
+            new_train_size = subset_train_size - existing_train_size
+            new_val_size = subset_val_size - existing_val_size
+            new_test_size = subset_test_size - existing_test_size
+
+            # Generate additional lines for each subset that are not already present
+            self._add_additional_lines(self.train_file, self.full_train_file, new_train_size)
+            self._add_additional_lines(self.val_file, self.full_val_file, new_val_size)
+            self._add_additional_lines(self.test_file, self.full_test_file, new_test_size)
+        else:
+            # For reproducibility
+            np.random.seed(14651)
+
+            # Create subset train file
+            # Randomly select subset_train_size lines from full_train_file
+            self._add_subset_lines(self.train_file, self.full_train_file, subset_train_size)
+            self._add_subset_lines(self.val_file, self.full_val_file, subset_val_size)
+            self._add_subset_lines(self.test_file, self.full_test_file, subset_test_size)
+
+    @staticmethod
+    def _add_subset_lines(subset_file, full_file, subset_size):
+        with open(full_file, 'r') as f:
             lines = f.readlines()
-        selected_lines = np.random.choice(lines, size=subset_train_size, replace=False)
+        selected_lines = np.random.choice(lines, size=subset_size, replace=False)
         selected_lines = sorted(selected_lines, key=lambda x: (int(x.split(',')[0]), int(x.split(',')[1])))  # Sort the lines
-        with open(self.train_file, 'w') as f:
+        with open(subset_file, 'w') as f:
             f.writelines(selected_lines)
 
-        # Create subset val file
-        with open(self.full_val_file, 'r') as f:
+    @staticmethod
+    def _add_additional_lines(subset_file, full_file, additional_size):
+        with open(full_file, 'r') as f:
             lines = f.readlines()
-        selected_lines = np.random.choice(lines, size=subset_val_size, replace=False)
-        selected_lines = sorted(selected_lines, key=lambda x: (int(x.split(',')[0]), int(x.split(',')[1])))  # Sort the lines
-        with open(self.val_file, 'w') as f:
-            f.writelines(selected_lines)
-
-        # Create subset test file
-        with open(self.full_test_file, 'r') as f:
-            lines = f.readlines()
-        selected_lines = np.random.choice(lines, size=subset_test_size, replace=False)
-        selected_lines = sorted(selected_lines, key=lambda x: (int(x.split(',')[0]), int(x.split(',')[1])))  # Sort the lines
-        with open(self.test_file, 'w') as f:
-            f.writelines(selected_lines)
+        already_selected = set()
+        with open(subset_file, 'r') as f:
+            for line in f:
+                already_selected.add(line.strip())
+        available_lines = [line for line in lines if line.strip() not in already_selected]
+        # remove layer 1 lines as an option
+        available_lines = [line for line in available_lines if not line.startswith('1,')]
+        new_selected_lines = np.random.choice(available_lines, size=additional_size, replace=False)
+        new_selected_lines = sorted(new_selected_lines, key=lambda x: (int(x.split(',')[0]), int(x.split(',')[1])))  # Sort the lines
+        with open(subset_file, 'a') as f:
+            f.writelines(new_selected_lines)
 
     def add_parameterized_rotations(self):
         """
@@ -524,7 +561,7 @@ class PPEncoder2:
                     data, triggered_indexes = compute_all_pp(data)
 
                 idx = triggered_indexes[image_num]
-                row_data = self.extract_row_data(data, idx)
+                row_data = self.extract_row_data(data, idx, PP_TO_USE)
 
                 # Encode each row in the quantum circuit and store the results in the memmap
                 quantum_row_data = np.zeros((row_data.shape[0], self.num_qubits*3))
@@ -828,42 +865,13 @@ class PPEncoder:
         self.full_val_file = "./process_parameters/val_indices.txt"
         self.full_test_file = "./process_parameters/test_indices.txt"
 
-        # For reproducibility
-        np.random.seed(14651)
-
-        # Create subset train file
-        # Randomly select subset_train_size lines from full_train_file
-        with open(self.full_train_file, 'r') as f:
-            lines = f.readlines()
-        selected_lines = np.random.choice(lines, size=subset_train_size, replace=False)
-        selected_lines = sorted(selected_lines,
-                                key=lambda x: (int(x.split(',')[0]), int(x.split(',')[1])))  # Sort the lines
-
-        # Create subset val file
-        with open(self.full_val_file, 'r') as f:
-            lines = f.readlines()
-        selected_lines = np.random.choice(lines, size=subset_val_size, replace=False)
-        selected_lines = sorted(selected_lines,
-                                key=lambda x: (int(x.split(',')[0]), int(x.split(',')[1])))  # Sort the lines
-
-        # Create subset test file
-        with open(self.full_test_file, 'r') as f:
-            lines = f.readlines()
-        selected_lines = np.random.choice(lines, size=subset_test_size, replace=False)
-        selected_lines = sorted(selected_lines,
-                                key=lambda x: (int(x.split(',')[0]), int(x.split(',')[1])))  # Sort the lines
-
         # Initialize the fiducial state of the qubits
         # These rotations put each qubit in a uniformly random state on the Bloch sphere
-
-        # To sample theta randomly, have to sample z = cos(theta) uniformly from -1 to 1
-        # because otherwise the distribution will be biased towards the poles.
-        u = np.random.uniform(0, 1, self.num_qubits)
-        z = 1 - 2 * u
-        theta = np.arccos(z)
-
-        # Sample phi uniformly from 0 to 2pi
-        phi = np.random.uniform(0, 2 * np.pi, self.num_qubits)
+        fiducial_file = f"fiducial_angles_{'iso' if isotropic else ''}{num_pps}{'_50' if merge_together else ''}.pkl"
+        with open(os.path.join("./process_parameters/", fiducial_file), 'rb') as f:
+            angles_data = pickle.load(f)
+            theta = angles_data['theta']
+            phi = angles_data['phi']
 
         # Actually apply the rotations to initialize the fiducial state
         for i in range(self.num_qubits):
@@ -1164,7 +1172,8 @@ class EncoderVerifier:
 if __name__ == "__main__":
     isotropic = False
     merge = True
-    num_pps = 10
+    num_pps = 7
+    add_more = True
 
     if num_pps == 7:
         PP_TO_USE = PP_TO_USE_7
@@ -1180,9 +1189,10 @@ if __name__ == "__main__":
 
     num_qubits = get_number_of_qubits(num_pps, isotropic)
     subset_name = f"subset{'iso' if isotropic else ''}{len(PP_TO_USE)}{"_50" if merge else ""}"
+    print(f"Subset Name: {subset_name}")
 
     encoder = PPEncoder2(num_qubits=num_qubits, num_pps=num_pps, num_blocks=1, pp_directory='./process_parameters/XYPT_commands/', resume=True,
-                         merge_together=merge, isotropic=isotropic, mmap_names=subset_name)
+                         merge_together=merge, isotropic=isotropic, mmap_names=subset_name, add_more=add_more)
     encoder.add_parameterized_rotations()
 
     # Example usage with no data
