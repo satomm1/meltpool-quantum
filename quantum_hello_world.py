@@ -14,7 +14,9 @@ Before running this script:
 
 from qiskit import QuantumCircuit
 from qiskit.transpiler.preset_passmanagers import generate_preset_pass_manager
-from qiskit_ibm_runtime import QiskitRuntimeService, SamplerV2 as RealSampler
+from qiskit_ibm_runtime import QiskitRuntimeService, SamplerV2 as RealSampler, EstimatorV2 as RealEstimator
+from qiskit_ibm_runtime.fake_provider import FakeTorino
+from qiskit_ibm_runtime.options import TwirlingOptions, SamplerOptions
 from qiskit.quantum_info import SparsePauliOp
 from qiskit_aer.primitives import EstimatorV2 as Estimator, SamplerV2 as Sampler
 
@@ -178,6 +180,190 @@ def run_sampler_on_simulator(circuit):
 
     return results
 
+def run_sampler_on_ibm_quantum_fake(circuit, max_time="2m", num_shots=4096):
+    """
+    Run the quantum circuit on a fake IBM quantum computer for testing.
+    Ensures the code works without needing real quantum hardware.
+
+    Args:
+        circuit: The quantum circuit to run
+    Returns:
+        counts: Measurement results
+    """
+    print("Running on fake IBM Quantum backend (FakeTorino)...")
+
+    # Use the fake backend
+    backend = FakeTorino()
+    print(f"Using backend: {backend.name}")
+
+    twirling_options = TwirlingOptions(enable_gates=True)
+    sampler_options = SamplerOptions(default_shots = num_shots)  # twirling=twirling_options  (optional)
+
+    sampler = RealSampler(mode=backend, options=sampler_options)
+    print("Sampler backend:", sampler.backend())
+    print("Sampler options:", sampler.options)
+
+    pm = generate_preset_pass_manager(backend=backend, optimization_level=3)
+
+    # ---- Z basis (no change) ----
+    z_circuit = circuit.copy()
+    z_circuit.measure_all()
+    z_isa_circuit = pm.run(z_circuit)
+
+    # ---- X basis ----
+    x_circuit = circuit.copy()
+    x_circuit.h([0, 1])  # Apply Hadamard to both qubits
+    x_circuit.measure_all()
+    x_isa_circuit = pm.run(x_circuit)
+
+    # ---- Y basis ----
+    y_circuit = circuit.copy()
+    y_circuit.sdg([0, 1])  # Apply S-dagger to both qubits
+    y_circuit.h([0, 1])  # Apply Hadamard to both qubits
+    y_circuit.measure_all()
+    y_isa_circuit = pm.run(y_circuit)
+
+    # Try Merging jobs together
+    job = sampler.run([z_isa_circuit, x_isa_circuit, y_isa_circuit])
+    result = job.result()
+    z_result = result[0]
+    x_result = result[1]
+    y_result = result[2]
+
+    x_counts = x_result.data.meas.get_counts()
+    y_counts = y_result.data.meas.get_counts()
+    z_counts = z_result.data.meas.get_counts()
+
+    subset_size = 2048
+    # Get a random subset of counts for X basis (i.e. as if we had only run that many shots)
+    x_subset_counts = create_subset_counts(x_counts, subset_size)
+    y_subset_counts = create_subset_counts(y_counts, subset_size)
+    z_subset_counts = create_subset_counts(z_counts, subset_size)
+
+    # Now we can compute expectation values from counts
+    observables_labels = ["XI", "YI", "ZI", "IX", "IY", "IZ"]
+    observables = [SparsePauliOp(label) for label in observables_labels]
+    results = []
+    for i, observable in enumerate(observables):
+        if observable.paulis[0].to_label().find('X') != -1:
+            counts = x_subset_counts
+        elif observable.paulis[0].to_label().find('Y') != -1:
+            counts = y_subset_counts
+        elif observable.paulis[0].to_label().find('Z') != -1:
+            counts = z_subset_counts
+        else:
+            counts = {}
+
+        if counts:
+            ev = compute_expectation_value(counts, observable)
+            results.append(ev)
+            print(f"Expectation value for {observable.paulis[0].to_label()}: {ev}")
+        else:
+            results.append(0)
+            print(f"No counts for {observable.paulis[0].to_label()}, setting expectation value to 0.")
+
+    return results
+
+def run_on_ibm_quantum(circuit, backend_name="ibm_torino", num_shots=4096):
+    """
+    Run the quantum circuit on an IBM quantum computer.
+    
+    Args:
+        circuit: The quantum circuit to run
+        backend_name: Name of the IBM backend to use (optional)
+                     If None, uses the least busy available backend
+    
+    Returns:
+        dict: Measurement results
+    """
+    print("Running on IBM Quantum backend...")
+    
+    # Initialize the IBM Quantum service
+    # Note: You need to save your account first using:
+    # QiskitRuntimeService.save_account(token='YOUR_TOKEN')
+    service = QiskitRuntimeService()
+    
+    # Get the backend
+    if backend_name:
+        backend = service.backend(backend_name)
+    else:
+        # Get the least busy backend
+        backend = service.least_busy(operational=True, simulator=False)
+    
+    print(f"Using backend: {backend.name}")
+
+    twirling_options = TwirlingOptions(enable_gates=True)
+    sampler_options = SamplerOptions(default_shots=num_shots, twirling=twirling_options)
+
+    sampler = RealSampler(mode=backend, options=sampler_options)
+    print("Sampler backend:", sampler.backend())
+    print("Sampler options:", sampler.options)
+    
+    # Transpile the circuit for the backend
+    pm = generate_preset_pass_manager(backend=backend, optimization_level=3)
+
+    # ---- Z basis (no change) ----
+    z_circuit = circuit.copy()
+    z_circuit.measure_all()
+    z_isa_circuit = pm.run(z_circuit)
+
+    z_isa_circuit.draw(output='mpl', fold=150).show()
+
+    # ---- X basis ----
+    x_circuit = circuit.copy()
+    x_circuit.h([0, 1])  # Apply Hadamard to both qubits
+    x_circuit.measure_all()
+    x_isa_circuit = pm.run(x_circuit)
+
+    # ---- Y basis ----
+    y_circuit = circuit.copy()
+    y_circuit.sdg([0, 1])  # Apply S-dagger to both qubits
+    y_circuit.h([0, 1])  # Apply Hadamard to both qubits
+    y_circuit.measure_all()
+    y_isa_circuit = pm.run(y_circuit)
+
+    # job = sampler.run([z_isa_circuit, x_isa_circuit, y_isa_circuit])
+    print("Job ID:", job.job_id())
+    result = job.result()
+    z_result = result[0]
+    x_result = result[1]
+    y_result = result[2]
+
+    # Get the counts from the results
+    x_counts = x_result.data.meas.get_counts()
+    y_counts = y_result.data.meas.get_counts()
+    z_counts = z_result.data.meas.get_counts()
+
+    subset_size = 2048
+    # Get a random subset of counts for X basis (i.e. as if we had only run that many shots)
+    x_subset_counts = create_subset_counts(x_counts, subset_size)
+    y_subset_counts = create_subset_counts(y_counts, subset_size)
+    z_subset_counts = create_subset_counts(z_counts, subset_size)
+
+    # Now we can compute expectation values from counts
+    observables_labels = ["XI", "YI", "ZI", "IX", "IY", "IZ"]
+    observables = [SparsePauliOp(label) for label in observables_labels]
+    results = []
+    for i, observable in enumerate(observables):
+        if observable.paulis[0].to_label().find('X') != -1:
+            counts = x_subset_counts
+        elif observable.paulis[0].to_label().find('Y') != -1:
+            counts = y_subset_counts
+        elif observable.paulis[0].to_label().find('Z') != -1:
+            counts = z_subset_counts
+        else:
+            counts = {}
+
+        if counts:
+            ev = compute_expectation_value(counts, observable)
+            results.append(ev)
+            print(f"Expectation value for {observable.paulis[0].to_label()}: {ev}")
+        else:
+            results.append(0)
+            print(f"No counts for {observable.paulis[0].to_label()}, setting expectation value to 0.")
+
+    return results
+
 def create_subset_counts(original_counts, subset_size) -> dict:
     """
     Create a subsampled counts dictionary from the original counts.
@@ -229,53 +415,6 @@ def compute_expectation_value(counts, observable):
 
     return expectation_value
 
-def run_on_ibm_quantum(circuit, backend_name=None):
-    """
-    Run the quantum circuit on an IBM quantum computer.
-    
-    Args:
-        circuit: The quantum circuit to run
-        backend_name: Name of the IBM backend to use (optional)
-                     If None, uses the least busy available backend
-    
-    Returns:
-        dict: Measurement results
-    """
-    print("Connecting to IBM Quantum...")
-    
-    # Initialize the IBM Quantum service
-    # Note: You need to save your account first using:
-    # QiskitRuntimeService.save_account(token='YOUR_TOKEN')
-    service = QiskitRuntimeService()
-    
-    # Get the backend
-    if backend_name:
-        backend = service.backend(backend_name)
-    else:
-        # Get the least busy backend
-        backend = service.least_busy(operational=True, simulator=False)
-    
-    print(f"Using backend: {backend.name}")
-    
-    # Transpile the circuit for the backend
-    pm = generate_preset_pass_manager(backend=backend, optimization_level=1)
-    isa_circuit = pm.run(circuit)
-    
-    # Run the circuit using Sampler
-    sampler = Sampler(backend)
-    job = sampler.run([isa_circuit], shots=1000)
-    
-    print(f"Job ID: {job.job_id()}")
-    print("Waiting for job to complete...")
-    
-    result = job.result()
-
-    # Get the counts from the first (and only) pub result
-    counts = result[0].data.meas.get_counts()
-    
-    print(f"Results: {counts}")
-    return counts
-
 
 def main():
     """Main function to demonstrate quantum circuit execution."""
@@ -306,12 +445,25 @@ def main():
     for est, samp in zip(estimator_results, sampler_results):
         print(f"{est:.6f}     {" " if est > 0 else ""}     |  {samp:.6f} {" " if samp > 0 else ""} |  {abs(est - samp):.6f}")
 
+    # Run on fake IBM quantum backend
+    print("\n" + "=" * 60)
+    fake_ibm_results = run_sampler_on_ibm_quantum_fake(circuit)
+
+    # Now let's verify the results are the same
+    print("\nVerifying that Estimator and Fake Sampler results are consistent...")
+    # Print in decimal form for easier comparison (up to 6 decimal places)
+    print("Estimator results  |  Fake Sampler results  |  Abs. Difference")
+    print("-" * 50)
+    for est, samp in zip(estimator_results, fake_ibm_results):
+        print(
+            f"{est:.6f}     {" " if est > 0 else ""}     |  {samp:.6f} {" " if samp > 0 else ""} |  {abs(est - samp):.6f}")
+
     # Uncomment the following lines to run on a real IBM quantum computer
     # Make sure you have saved your IBM Quantum account token first!
     
     # print("\n" + "=" * 60)
     # ibm_results = run_on_ibm_quantum(circuit)
-    
+
 
 if __name__ == "__main__":
     main()
