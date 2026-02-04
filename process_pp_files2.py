@@ -20,9 +20,6 @@ class PP_Processor2:
         self.pp_files = [f for f in os.listdir(pp_directory) if f.endswith('.csv')]
         self.num_files = len(self.pp_files)
 
-        self.max_vals = None
-        self.min_vals = None
-
         self.data_processed_directory = data_processed_directory
         if not os.path.exists(self.data_processed_directory):
             os.makedirs(self.data_processed_directory)
@@ -550,16 +547,16 @@ class PP_analyzer:
             plt.show()
 
 
-
-
 if __name__ == "__main__":
     processor = PP_Processor2(pp_directory="./process_parameters/XYPT_commands")
     processor.process_all_pp_files2()
 
-    # analyzer = PP_analyzer(
-    #     file_to_process="./process_parameters/val_data.mmap",
-    #     indices_file="./process_parameters/val_indices.txt",
-    #     pp_min_max_file="./process_parameters/pp_min_max_values.pkl"
-    # )
-    # # analyzer.plot()
+    analyzer = PP_analyzer(
+        file_to_process="./process_parameters/train_data.mmap",
+        indices_file="./process_parameters/train_indices.txt",
+        pp_min_max_file="./process_parameters/pp_min_max_values.pkl"
+    )
+    print(analyzer.min_values)
+    print(analyzer.max_values)
+    analyzer.plot()
     # analyzer.analyze_min_max_denormalized()
