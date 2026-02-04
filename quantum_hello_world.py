@@ -14,11 +14,14 @@ Before running this script:
 
 from qiskit import QuantumCircuit
 from qiskit.transpiler.preset_passmanagers import generate_preset_pass_manager
-from qiskit_ibm_runtime import QiskitRuntimeService, SamplerV2 as Sampler
+from qiskit_ibm_runtime import QiskitRuntimeService, SamplerV2 as RealSampler
 from qiskit.quantum_info import SparsePauliOp
-from qiskit_ibm_runtime import Estimator
+from qiskit_aer.primitives import EstimatorV2 as Estimator, SamplerV2 as Sampler
+
 from matplotlib import pyplot as plt
 
+import random
+from collections import Counter
 
 def create_bell_state_circuit():
     """
@@ -41,8 +44,20 @@ def create_bell_state_circuit():
     
     return qc
 
+def create_2qubit_circuit():
+    """
+    Creates a simple 2-qubit quantum circuit where pauli observables are not 0.
+    Returns:
+    """
+    qc = QuantumCircuit(2, 2)
+    qc.h(0)
+    qc.cx(0, 1)
+    qc.rx(0.3, 0)
+    qc.ry(0.5, 1)
+    qc.cx(1, 0)
+    return qc
 
-def run_on_simulator(circuit):
+def run_estimator_on_simulator(circuit):
     """
     Run the quantum circuit on a local simulator.
     
@@ -52,26 +67,23 @@ def run_on_simulator(circuit):
     Returns:
         dict: Measurement results
     """
-    print("Running on local simulator...")
+    print("Running on local simulator using Estimator...")
     
     # Use the local simulator backend
-    from qiskit_ibm_runtime.fake_provider import FakeManilaV2
-    backend = FakeManilaV2()
-    estimator = Estimator(backend)
-    
-    # Transpile the circuit for the backend
-    pm = generate_preset_pass_manager(backend=backend, optimization_level=1)
-    isa_circuit = pm.run(circuit)
-
-    observables_labels = ["IZ", "IX", "ZI", "XI", "ZZ", "XX"]
-    observables = [SparsePauliOp(label) for label in observables_labels]
-    mapped_observables = [
-        observable.apply_layout(isa_circuit.layout) for observable in observables
-    ]
-
+    run_options = {}
+    backend_options = {"method": "matrix_product_state"}
+    estimator = Estimator(options={
+        "run_options": run_options,
+        "backend_options": backend_options
+    })
+    observables = []
+    for qubit in range(2):
+        obs_x = SparsePauliOp.from_sparse_list([("X", [qubit], 1)], num_qubits=2)
+        obs_y = SparsePauliOp.from_sparse_list([("Y", [qubit], 1)], num_qubits=2)
+        obs_z = SparsePauliOp.from_sparse_list([("Z", [qubit], 1)], num_qubits=2)
+        observables.extend([obs_x, obs_y, obs_z])
     # Run the circuit using Estimator
-    job = estimator.run([(isa_circuit, mapped_observables)])
-    result = job.result()
+    result = estimator.run([(circuit, observables, [])]).result()
 
     values = result[0].data.evs
     print("values:", values)
@@ -79,18 +91,143 @@ def run_on_simulator(circuit):
     errors = result[0].data.stds
     print("errors:", errors)
 
-    # plotting graph
-    plt.plot(observables_labels, values, "-o")
-    plt.xlabel("Observables")
-    plt.ylabel("Values")
-    plt.show()
+    # # plotting graph
+    # plt.plot(observables_labels, values, "-o")
+    # plt.xlabel("Observables")
+    # plt.ylabel("Values")
+    # plt.show()
 
-    # # Get the counts from the first (and only) pub result
-    # counts = result[0].data.c.get_counts()
-    
-    # print(f"Results: {counts}")
-    # return counts
+    return values
 
+def run_sampler_on_simulator(circuit):
+    """
+    Run the quantum circuit on a local simulator using Sampler.
+
+    Args:
+        circuit: The quantum circuit to run
+
+    Returns:
+        counts: Measurement results
+    """
+    print("Running on local simulator using SamplerV2...")
+    num_shots = 4096
+
+    run_options = {}
+    backend_options = {}
+    sampler = Sampler(default_shots=num_shots,
+                      options={
+                        "run_options": run_options,
+                        "backend_options": backend_options
+                        }
+                      )
+
+    # ---- Z basis (no change) ----
+    z_circuit = circuit.copy()
+    z_circuit.measure_all()
+    job = sampler.run([z_circuit])
+    z_result = job.result()
+
+    # ---- X basis ----
+    x_circuit = circuit.copy()
+    x_circuit.h([0, 1])  # Apply Hadamard to both qubits
+    x_circuit.measure_all()
+    job = sampler.run([x_circuit])
+    x_result = job.result()
+
+    # ---- Y basis ----
+    y_circuit = circuit.copy()
+    y_circuit.sdg([0, 1])  # Apply S-dagger to both qubits
+    y_circuit.h([0, 1])    # Apply Hadamard to both qubits
+    y_circuit.measure_all()
+    job = sampler.run([y_circuit])
+    y_result = job.result()
+
+    x_counts = x_result[0].data.meas.get_counts()
+    y_counts = y_result[0].data.meas.get_counts()
+    z_counts = z_result[0].data.meas.get_counts()
+
+    # Get random subset of counts to estimate expectation values
+    subset_size = 2048
+
+    # Get a random subset of counts for X basis (i.e. as if we had only run that many shots)
+    x_subset_counts = create_subset_counts(x_counts, subset_size)
+    y_subset_counts = create_subset_counts(y_counts, subset_size)
+    z_subset_counts = create_subset_counts(z_counts, subset_size)
+
+    # Now we can compute expectation values from counts
+    observables_labels = ["XI", "YI", "ZI", "IX", "IY", "IZ"]
+    observables = [SparsePauliOp(label) for label in observables_labels]
+    results = []
+    for i, observable in enumerate(observables):
+        if observable.paulis[0].to_label().find('X') != -1:
+            counts = x_subset_counts
+        elif observable.paulis[0].to_label().find('Y') != -1:
+            counts = y_subset_counts
+        elif observable.paulis[0].to_label().find('Z') != -1:
+            counts = z_subset_counts
+        else:
+            counts = {}
+
+        if counts:
+            ev = compute_expectation_value(counts, observable)
+            results.append(ev)
+            print(f"Expectation value for {observable.paulis[0].to_label()}: {ev}")
+        else:
+            results.append(0)
+            print(f"No counts for {observable.paulis[0].to_label()}, setting expectation value to 0.")
+
+    return results
+
+def create_subset_counts(original_counts, subset_size) -> dict:
+    """
+    Create a subsampled counts dictionary from the original counts.
+
+    Args:
+        original_counts: Original measurement counts as a dictionary
+        subset_size: Number of shots to subsample
+    Returns:
+        dict: Subsampled counts dictionary
+    """
+    total_shots = sum(original_counts.values())
+    if subset_size > total_shots:
+        raise ValueError("Subsample size cannot be larger than the total number of original shots.")
+
+    # Step 1: Unroll the original counts into a full list of outcomes
+    full_shot_list = []
+    for bitstring, num_occurrences in original_counts.items():
+        full_shot_list.extend([bitstring] * num_occurrences)
+
+    # Step 2: Randomly sample from the full list without replacement
+    subsample_list = random.sample(full_shot_list, subset_size)
+
+    # Step 3: Count the outcomes in the new subsample to create a new counts dict
+    subsample_counts = Counter(subsample_list)
+
+    return dict(subsample_counts)
+
+def compute_expectation_value(counts, observable):
+    """
+    Compute the expectation value of a given observable from measurement counts.
+
+    Args:
+        counts: Measurement results as a dictionary
+        observable: SparsePauliOp representing the observable
+    Returns:
+        float: Expectation value of the observable (0 to 1)
+    """
+    total_shots = sum(counts.values())
+    expectation_value = 0.0
+
+    for bitstring, count in counts.items():
+        # Convert bitstring to +1/-1 eigenvalue
+        eigenvalue = 1
+        for qubit_index, pauli in enumerate(observable.paulis[0].to_label()):
+            if pauli != 'I':  # Only consider non-identity Paulis
+                if bitstring[len(bitstring) - 1 - qubit_index] == '1':
+                    eigenvalue *= -1  # Flip sign for '1' measurement
+        expectation_value += eigenvalue * (count / total_shots)
+
+    return expectation_value
 
 def run_on_ibm_quantum(circuit, backend_name=None):
     """
@@ -147,28 +284,34 @@ def main():
     print("=" * 60)
     
     # Create the quantum circuit
-    circuit = create_bell_state_circuit()
+    circuit = create_2qubit_circuit()
     
     # Print the circuit
     print("\nQuantum Circuit:")
     print(circuit)
     circuit.draw('mpl').show()
     
-    # Run on simulator
+    # Run on simulator using both Estimator and Sampler
     print("\n" + "=" * 60)
-    simulator_results = run_on_simulator(circuit)
-    
+    estimator_results = run_estimator_on_simulator(circuit)
+
+    print("\n" + "=" * 60)
+    sampler_results = run_sampler_on_simulator(circuit)
+
+    # Now let's verify the results are the same
+    print("\nVerifying that Estimator and Sampler results are consistent...")
+    # Print in decimal form for easier comparison (up to 6 decimal places)
+    print("Estimator results  |  Sampler results  |  Abs. Difference")
+    print("-" * 50)
+    for est, samp in zip(estimator_results, sampler_results):
+        print(f"{est:.6f}     {" " if est > 0 else ""}     |  {samp:.6f} {" " if samp > 0 else ""} |  {abs(est - samp):.6f}")
+
     # Uncomment the following lines to run on a real IBM quantum computer
     # Make sure you have saved your IBM Quantum account token first!
     
     # print("\n" + "=" * 60)
     # ibm_results = run_on_ibm_quantum(circuit)
     
-    print("\n" + "=" * 60)
-    print("Expected results: Approximately 50% '00' and 50% '11'")
-    print("This demonstrates quantum entanglement!")
-    print("=" * 60)
-
 
 if __name__ == "__main__":
     main()
