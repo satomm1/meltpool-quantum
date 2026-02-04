@@ -8,6 +8,7 @@ import os
 import tqdm
 import time
 import pickle
+import argparse
 
 from utils import *
 
@@ -558,7 +559,6 @@ class PPEncoder2:
                     self.assign_pps(pp_values)
                     result = self.run_circuit()
                     quantum_row_data[i] = result
-
 
                 array_to_use[current_index:current_index + row_data.shape[0], :] = quantum_row_data
                 current_index += row_data.shape[0]
@@ -1172,6 +1172,10 @@ class EncoderVerifier:
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Process Parameter Quantum Encoder")
+    parser.add_argument('--encode', action='store_true', help="Encode the process parameters into quantum circuits")
+    args = parser.parse_args()
+
     isotropic = False
     merge = True
     num_pps = 7
@@ -1202,7 +1206,9 @@ if __name__ == "__main__":
     # encoder.assign_pps()
 
     # Example usage with data from CSV files
-    encoder.encode_pps()
+    if args.encode:
+        print("Starting encoding process...")
+        encoder.encode_pps()
 
     # merge_train_mmaps(num_qubits)
     # get_index_map_subsets()
