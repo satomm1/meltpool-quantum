@@ -531,20 +531,8 @@ class PPEncoder2:
         with open(file_to_process, 'r') as f:
             for num_lines_processed, line in enumerate(tqdm.tqdm(f, total=size_to_process, desc=f"Processing {set} set", unit="line"), start=1):
 
-                if num_lines_processed < num_already_processed:
+                if num_lines_processed <= num_already_processed:
                     continue  # Skip already processed lines
-
-                # Periodically save the status
-                if num_lines_processed % 100 == 0:
-                    status_data[f'{set}_lines_processed'] = num_lines_processed
-                    status_data[f'{set}_current_index'] = current_index
-                    with open(os.path.join(self.data_processed_directory, f'encoding_status_{self.mmap_names}.pkl'), 'wb') as status_file:
-                        pickle.dump(status_data, status_file)
-                    # save the array to npy file as well
-                    if self.merge_together:
-                        np.save(os.path.join(self.data_processed_directory, f'{set}_data_quantum_{self.mmap_names}.npy'), array_to_use)
-                    else:  # flush the memmap
-                        array_to_use.flush()
 
                 layer_num, image_num= map(int, line.strip().split(','))
 
@@ -570,8 +558,22 @@ class PPEncoder2:
                     self.assign_pps(pp_values)
                     result = self.run_circuit()
                     quantum_row_data[i] = result
+
+
                 array_to_use[current_index:current_index + row_data.shape[0], :] = quantum_row_data
                 current_index += row_data.shape[0]
+
+                # Periodically save the status
+                if num_lines_processed % 100 == 0:
+                    status_data[f'{set}_lines_processed'] = num_lines_processed
+                    status_data[f'{set}_current_index'] = current_index
+                    with open(os.path.join(self.data_processed_directory, f'encoding_status_{self.mmap_names}.pkl'), 'wb') as status_file:
+                        pickle.dump(status_data, status_file)
+                    # save the array to npy file as well
+                    if self.merge_together:
+                        np.save(os.path.join(self.data_processed_directory, f'{set}_data_quantum_{self.mmap_names}.npy'), array_to_use)
+                    else:  # flush the memmap
+                        array_to_use.flush()
 
         # Final save of status after processing the entire set
         status_data[f'{set}_lines_processed'] = size_to_process
@@ -1215,7 +1217,7 @@ if __name__ == "__main__":
     # Set seed
     # np.random.seed(8878)
     print("evaluating train")
-    random_indices = [439, 621, 10000, 20000, 40000, 60000, 80000, 100000, 120000, 140000, 160000, 165376]
+    random_indices = [439, 10000, 20000, 40000, 160000, 165376, 165377, 165378, 250000, 300000, 379700, 379800]
     for idx in random_indices:
         verifier.verify_encoding(idx, set='train')
 
