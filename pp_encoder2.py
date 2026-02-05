@@ -68,7 +68,7 @@ class PPEncoder2:
         self.train_file = "./process_parameters/train_indices_subset.txt"
         self.val_file = "./process_parameters/val_indices_subset.txt"
         self.test_file = "./process_parameters/test_indices_subset.txt"
-        self.get_subsets_of_data(percent=0.5, add_more=add_more)
+        self.get_subsets_of_data(percent=0.75, add_more=add_more)
 
         # Size of dataset = number of rows in the files
         self.train_size = sum(1 for line in open(self.train_file))
@@ -720,12 +720,16 @@ def get_index_map_subsets():
         full_map = pickle.load(f_full)
 
     counts = 0
+    prev_layer_num = 0
     for subset_line in subset_lines:
         subset_line = subset_line.strip()
         layer_num = int(subset_line.split(',')[0])
         img_num = int(subset_line.split(',')[1])
         if layer_num == 1 or layer_num == 5:
             continue  # Skip layer 1 and 5 since no PP data or meltpool images
+        if layer_num < prev_layer_num:
+            counts = 0  # Reset counts when we move to a new layer
+        prev_layer_num = layer_num
         # Now check the full map for this layer_num and img_num
         # Each line of full map is a tuple (layer_num, img_num, full_index)
         while counts < len(full_map):
@@ -749,12 +753,16 @@ def get_index_map_subsets():
         full_map = pickle.load(f_full)
 
     counts = 0
+    prev_layer_num = 0
     for subset_line in subset_lines:
         subset_line = subset_line.strip()
         layer_num = int(subset_line.split(',')[0])
         img_num = int(subset_line.split(',')[1])
         if layer_num == 1 or layer_num == 5:
             continue  # Skip layer 1 and 5 since no PP data or meltpool images
+        if layer_num < prev_layer_num:
+            counts = 0  # Reset counts when we move to a new layer
+        prev_layer_num = layer_num
         # Now check the full map for this layer_num and img_num
         # Each line of full map is a tuple (layer_num, img_num, full_index)
         while counts < len(full_map):
@@ -778,12 +786,16 @@ def get_index_map_subsets():
         full_map = pickle.load(f_full)
 
     counts = 0
+    prev_layer_num = 0
     for subset_line in subset_lines:
         subset_line = subset_line.strip()
         layer_num = int(subset_line.split(',')[0])
         img_num = int(subset_line.split(',')[1])
         if layer_num == 1 or layer_num == 5:
             continue  # Skip layer 1 and 5 since no PP data or meltpool images
+        if layer_num < prev_layer_num:
+            counts = 0  # Reset counts when we move to a new layer
+        prev_layer_num = layer_num
         # Now check the full map for this layer_num and img_num
         # Each line of full map is a tuple (layer_num, img_num, full_index)
         while counts < len(full_map):
