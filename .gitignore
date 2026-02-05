@@ -156,3 +156,6 @@ runs/
 
 # Processesd Images
 processed_images/
+
+# Quantum encoding results
+/quantum_results
