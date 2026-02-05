@@ -153,3 +153,6 @@ apikey*.json
 
 # Tensorboard files
 runs/
+
+# Processesd Images
+processed_images/
