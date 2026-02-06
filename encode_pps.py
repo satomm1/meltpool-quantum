@@ -1,0 +1,524 @@
+import numpy as np
+import pandas as pd
+import tqdm
+
+import os
+import pickle
+
+from encoder import SimulatorProcessParameterEncoder
+from utils import get_number_of_qubits, PP_TO_USE_7, PP_TO_USE_10, compute_all_pp
+
+class EncodePPs:
+    """
+    This class is used to encode the process parameters into quantum circuits. Depending on the settings,
+    desired encoding type, etc., handles the loading of the data, normalization, encoding, and saving of
+    the encoded data for later use in the machine learning pipeline.
+    """
+
+    def __init__(self, num_pps, isotropic=True, merge=False, num_blocks=1, alpha=1.0, seed=42, resume=True,
+                 add_more=False,
+                 data_processed_directory="./process_parameters/",
+                 xypt_directory="./process_parameters/XYPT_commands/"):
+        np.random.seed(seed)
+
+        self.isotropic = isotropic
+        self.merge = merge
+        self.num_blocks = num_blocks
+        self.resume = resume
+
+        self.array_name = f"subset{'iso' if isotropic else ''}{num_pps}pps_{'50' if merge else ''}"
+
+        self.num_pps = num_pps
+        if self.num_pps == 7:
+            self.pps_to_use = PP_TO_USE_7
+        elif self.num_pps == 10:
+            self.pps_to_use = PP_TO_USE_10
+        else:
+            raise ValueError("num_pps must be either 7 or 10.")
+
+        if self.merge:
+            self.num_pps *= 50  # Since merging 50 rows of data into one
+
+        self.data_processed_directory = data_processed_directory
+        if not os.path.exists(self.data_processed_directory):
+            os.makedirs(self.data_processed_directory)
+
+        self.xypt_directory = xypt_directory
+        self.xypt_files = [f for f in os.listdir(self.xypt_directory) if f.endswith('.csv')]
+        self.num_xypt_files = len(self.xypt_files)
+
+        self.num_qubits = get_number_of_qubits(num_pps, isotropic)
+        self.encoding_size = int(self.num_qubits * 3)  # 3 for X/Y/Z observables/qubit
+        self.encoder = SimulatorProcessParameterEncoder(num_qubits=self.num_qubits, num_pps=num_pps, alpha=alpha,
+                                                        num_blocks=num_blocks, isotropic=isotropic, merge=merge,
+                                                        processed_data_directory=data_processed_directory
+                                                        )
+
+        # The files specifying train/val/test splits
+        # Each row contains: layer_number, image_number
+        self.full_train_file = "./process_parameters/train_indices.txt"
+        self.full_val_file = "./process_parameters/val_indices.txt"
+        self.full_test_file = "./process_parameters/test_indices.txt"
+
+        # Subset files for training on a smaller dataset (e.g., for testing purposes or to speed up training)
+        self.train_file = "./process_parameters/train_indices_subset.txt"
+        self.val_file = "./process_parameters/val_indices_subset.txt"
+        self.test_file = "./process_parameters/test_indices_subset.txt"
+        self._get_subsets_of_data(percent=0.75, add_more=add_more)
+
+        # Size of dataset = number of rows in the files
+        self.train_size = sum(1 for _ in open(self.train_file))
+        self.val_size = sum(1 for _ in open(self.val_file))
+        self.test_size = sum(1 for _ in open(self.test_file))
+
+        if self.merge:
+            dataset_multiple = 1  # Merge all data points into single encoding
+        else:
+            dataset_multiple = 50  # Each data point consists of 50 rows
+
+        # Create or load the numpy arrays or memmaps where encoded data will be stored
+        self.train_array = None
+        self.val_array = None
+        self.test_array = None
+        self._create_load_datafiles(dataset_multiple)
+
+        # Get mean/std values for the process parameters
+        self.mean_values = None
+        self.std_values = None
+        self._load_mean_std_values()
+
+    def _get_subsets_of_data(self, percent=0.2, add_more=False):
+        """
+        Since time to encode will be long for this dataset, use a smaller subset for testing.
+
+        Args:
+            percent: Percentage of data to use for subset (float)
+            add_more: If True, will add more data to existing subset files (bool)
+        Returns:
+            None
+        """
+        original_train_size = sum(1 for _ in open(self.full_train_file))
+        original_val_size = sum(1 for _ in open(self.full_val_file))
+        original_test_size = sum(1 for _ in open(self.full_test_file))
+
+        subset_train_size = int(original_train_size * percent)
+        subset_val_size = int(original_val_size * percent)
+        subset_test_size = int(original_test_size * percent)
+
+        if add_more:
+            # Read existing subset files to determine how many lines are already present
+            existing_train_size = sum(1 for _ in open(self.train_file))
+            existing_val_size = sum(1 for _ in open(self.val_file))
+            existing_test_size = sum(1 for _ in open(self.test_file))
+
+            if subset_train_size < existing_train_size or subset_val_size < existing_val_size or subset_test_size < existing_test_size:
+                raise ValueError("Subset size to add is smaller than existing subset size.")
+
+            new_train_size = subset_train_size - existing_train_size
+            new_val_size = subset_val_size - existing_val_size
+            new_test_size = subset_test_size - existing_test_size
+
+            # Generate additional lines for each subset that are not already present
+            self._add_additional_lines(self.train_file, self.full_train_file, new_train_size)
+            self._add_additional_lines(self.val_file, self.full_val_file, new_val_size)
+            self._add_additional_lines(self.test_file, self.full_test_file, new_test_size)
+        else:
+            # For reproducibility
+            np.random.seed(14651)
+
+            # Create subset train file
+            # Randomly select subset_train_size lines from full_train_file
+            self._add_subset_lines(self.train_file, self.full_train_file, subset_train_size)
+            self._add_subset_lines(self.val_file, self.full_val_file, subset_val_size)
+            self._add_subset_lines(self.test_file, self.full_test_file, subset_test_size)
+
+    @staticmethod
+    def _add_subset_lines(subset_file, full_file, subset_size):
+        with open(full_file, 'r') as f:
+            lines = f.readlines()
+        selected_lines = np.random.choice(lines, size=subset_size, replace=False)
+        selected_lines = sorted(selected_lines, key=lambda x: (int(x.split(',')[0]), int(x.split(',')[1])))  # Sort the lines
+        with open(subset_file, 'w') as f:
+            f.writelines(selected_lines)
+
+    @staticmethod
+    def _add_additional_lines(subset_file, full_file, additional_size):
+        with open(full_file, 'r') as f:
+            lines = f.readlines()
+        already_selected = set()
+        with open(subset_file, 'r') as f:
+            for line in f:
+                already_selected.add(line.strip())
+        available_lines = [line for line in lines if line.strip() not in already_selected]
+        # remove layer 1 lines as an option
+        available_lines = [line for line in available_lines if not line.startswith('1,')]
+        new_selected_lines = np.random.choice(available_lines, size=additional_size, replace=False)
+        new_selected_lines = sorted(new_selected_lines, key=lambda x: (int(x.split(',')[0]), int(x.split(',')[1])))  # Sort the lines
+        with open(subset_file, 'a') as f:
+            f.writelines(new_selected_lines)
+
+    def _create_load_datafiles(self, dataset_multiple):
+        """
+        Depending on the settings (merge, resume), creates or loads the appropriate numpy arrays or memmaps
+        where the encoded data will be stored.
+
+        Args:
+            dataset_multiple: How many rows of data the final encoding should be
+                                (e.g., 50 if not merging, 1 if merging)
+
+        Returns:
+            None
+        """
+        if self.merge:
+            train_file = os.path.join(self.data_processed_directory, f'train_data_quantum_{self.array_name}.npy')
+            val_file = os.path.join(self.data_processed_directory, f'val_data_quantum_{self.array_name}.npy')
+            test_file = os.path.join(self.data_processed_directory, f'test_data_quantum_{self.array_name}.npy')
+        else:
+            train_file = os.path.join(self.data_processed_directory, f'train_data_quantum_{self.array_name}.mmap')
+            val_file = os.path.join(self.data_processed_directory, f'val_data_quantum_{self.array_name}.mmap')
+            test_file = os.path.join(self.data_processed_directory, f'test_data_quantum_{self.array_name}.mmap')
+
+        if self.resume:
+            if self.merge:
+                # Can use npy file since smaller
+                self.train_array = self._load_npy_array(train_file, self.train_size, dataset_multiple)
+                self.val_array = self._load_npy_array(val_file, self.val_size, dataset_multiple)
+                self.test_array = self._load_npy_array(test_file, self.test_size, dataset_multiple)
+            else:  # files are big so use memmaps
+                mode = 'r+'  # Resume existing memmaps
+                self.train_array = self._load_memmap(train_file, self.train_size, dataset_multiple, mode)
+                self.val_array = self._load_memmap(val_file, self.val_size, dataset_multiple, mode)
+                self.test_array = self._load_memmap(test_file, self.test_size, dataset_multiple, mode)
+        else:  # Start from scratch
+            # Ensure user wants to do this because the following will overwrite existing memmaps
+            print(f"Preparing to create new arrays for train/val/test sets with name: {self.array_name}")
+            user_input = input("Are you sure you want to overwrite existing arrays/memmaps? (y/n): ")
+            if user_input.lower() != 'y':
+                print("Operation cancelled by user.")
+                exit(0)
+            print("Creating new arrays/memmaps...")
+
+            if self.merge:  # Initialize zero arrays and save as npy files since smaller
+                self.train_array = np.zeros((int(self.train_size * dataset_multiple), self.encoding_size),
+                                            dtype=np.float32)
+                self.val_array = np.zeros((int(self.val_size * dataset_multiple), self.encoding_size),
+                                          dtype=np.float32)
+                self.test_array = np.zeros((int(self.test_size * dataset_multiple), self.encoding_size),
+                                           dtype=np.float32)
+                # Save the arrays to npy files
+                np.save(train_file, self.train_array)
+                np.save(val_file, self.val_array)
+                np.save(test_file, self.test_array)
+            else: # File is big so use memmaps
+                # Create memmaps for quantum train/val/test datasets
+                mode = "w+"
+                self.train_array = np.memmap(filename=train_file,
+                                             dtype='float32',
+                                             mode=mode,
+                                             shape=(int(self.train_size * dataset_multiple), self.encoding_size))
+                self.val_array = np.memmap(filename=val_file,
+                                          mode=mode,
+                                          dtype='float32',
+                                          shape=(int(self.val_size * dataset_multiple), self.encoding_size))
+                self.val_array = np.memmap(filename=test_file,
+                                           mode=mode,
+                                           dtype='float32',
+                                           shape=(int(self.test_size * dataset_multiple), self.encoding_size))
+
+    def _load_npy_array(self, name, size, dataset_multiple):
+        """
+        Loads the specified numpy array from file.
+
+        Args:
+            name: File name of the array to load (str)
+            size: The expected number of rows in the array (int)
+            dataset_multiple: How many rows of data the final encoding should be (e.g., 50 if not merging,
+                                1 if merging)
+
+        Returns:
+            The loaded numpy array, with additional rows added if needed to allow for the increased dataset
+            size (np.ndarray)
+        """
+        num_rows = int(size * dataset_multiple)
+        try:
+            array = np.load(name)
+            if array.shape[0] != num_rows:
+                # We need to add more rows to allow for the increased dataset size
+                additional_rows = np.zeros((num_rows - array.shape[0], self.encoding_size),
+                                            dtype=np.float32)
+                array = np.vstack((array, additional_rows))
+        except FileNotFoundError:
+            array = np.zeros((num_rows, self.encoding_size), dtype=np.float32)
+            np.save(name, array)
+        return array
+
+    def _load_memmap(self, name, size, dataset_multiple, mode):
+        """
+        Loads the specified memmap from file.
+
+        Args:
+            name: File name of the memmap to load (str)
+            size: The expected number of rows in the memmap (int)
+            dataset_multiple: How many rows of data the final encoding should be (e.g., 50 if not merging,
+                                1 if merging)
+            mode: The mode to open the memmap in (e.g., 'r+' for read/write, 'w+' for create new) (str)
+
+        Returns:
+            The loaded memmap, with additional rows added if needed to allow for the increased dataset size (np.memmap)
+        """
+        try:
+            mmap = np.memmap(
+                filename=name,
+                mode=mode,
+                dtype='float32',
+                shape=(int(size * dataset_multiple), self.encoding_size))
+        except:
+            raise FileNotFoundError("Train memmap file not found. Cannot resume.")
+        return mmap
+
+    def _load_mean_std_values(self):
+        """
+        Loads the mean and std dev for each process parameter across all training files
+        If file doesn't exist, computes mean/std and saves for future.
+
+        (Requires the processing from process_pp_files2.py to have already been completed)
+
+        Returns:
+            None
+        """
+        if not os.path.exists(os.path.join(self.data_processed_directory, 'pp_mean_std_values.pkl')):
+            full_train_size = sum(1 for _ in open(self.full_train_file))
+            self._compute_mean_std(full_train_size)
+        else:
+            # Load existing mean and std dev values
+            with open(os.path.join(self.data_processed_directory, 'pp_mean_std_values.pkl'), 'rb') as f:
+                mean_std_data = pickle.load(f)
+                self.mean_values = mean_std_data['mean_values']
+                self.std_values = mean_std_data['std_values']
+
+    def _compute_mean_std(self, train_size):
+        """
+        Compute the mean and standard deviation for each process parameter across all training files.
+        Saves results as a pickle file for later use.
+        """
+        self.mean_values = {param: 0.0 for param in self.pps_to_use}
+        self.std_values = {param: 0.0 for param in self.pps_to_use}
+
+        # We use the results from the already processed classical process parameter files
+        mmap_shape = (train_size * 50, len(self.pps_to_use))
+        mmap_location = os.path.join(self.data_processed_directory, 'train_data.mmap')
+        x = np.memmap(mmap_location, dtype=np.float32, mode="r", shape=mmap_shape)
+
+        # Also need to unnormalize the data
+        with open(os.path.join(self.data_processed_directory, 'pp_min_max_values.pkl'), 'rb') as f:
+            pp_min_max = pd.read_pickle(f)
+        max_vals = pp_min_max['max_values']
+        min_vals = pp_min_max['min_values']
+
+        # Compute mean and std dev of unnormalized data
+        for i, param in enumerate(self.pps_to_use):
+            unnormalized_data = x[:, i] * (max_vals[param] - min_vals[param]) + min_vals[param]
+            self.mean_values[param] = np.mean(unnormalized_data)
+            self.std_values[param] = np.std(unnormalized_data)
+
+        # Save the mean and std dev values to a file for later use (pickle)
+        with open(os.path.join(self.data_processed_directory, 'pp_mean_std_values.pkl'), 'wb') as f:
+            pickle.dump({'mean_values': self.mean_values, 'std_values': self.std_values}, f)
+
+    def encode_pps(self):
+        """
+        Encode the given process parameter values into the quantum circuit and run it to get expectation values.
+
+        Returns:
+            None
+        """
+        # Keep track of how far we have processed, that way if we need to resume we don't have
+        # to start from scratch
+        # First check if we have saved the status already
+        status_file = os.path.join(self.data_processed_directory, f'encoding_status_{self.array_name}.pkl')
+        if os.path.exists(status_file) and self.resume:
+            with open(status_file, 'rb') as f:
+                status_data = pickle.load(f)
+        else:
+            status_data = {
+                'train_lines_processed': 0,
+                'val_lines_processed': 0,
+                'test_lines_processed': 0,
+                'train_current_index': 0,
+                'val_current_index': 0,
+                'test_current_index': 0
+            }
+
+        # Now process the train/val/test sets
+        self._process_set('train', status_data['train_lines_processed'], status_data['train_current_index'], status_data, status_file)
+        self._process_set('val', status_data['val_lines_processed'], status_data['val_current_index'], status_data, status_file)
+        self._process_set('test', status_data['test_lines_processed'], status_data['test_current_index'], status_data, status_file)
+
+        print("Processing complete.")
+        print("\n\nFind the processed data in:", self.data_processed_directory)
+
+    def _process_set(self, set: str, num_already_processed: int, current_index: int, status_data: dict, status_file: str):
+        """
+        Process the specified dataset (train, val, or test) by encoding the process parameters
+        into the quantum circuit and storing the results in the corresponding numpy array/memmap.
+
+        Args:
+            set: ['train', 'val', or 'test'] specifying which dataset to process (str)
+            num_already_processed: number of lines already processed in this set (int)
+            current_index: the current index in the numpy array/memmap where results should be stored (int)
+            status_data: dictionary to keep track of processing status, which will be updated and saved
+                            periodically to allow for resuming (dict)
+                status_file: file name where the status_data will be saved (str)
+
+        Returns:
+            None
+        """
+        if set not in ['train', 'val', 'test']:
+            raise ValueError("Invalid dataset specified. Choose from 'train', 'val', or 'test'.")
+        file_to_process, size_to_process = self._get_file_and_size(set)
+
+        prev_layer_num = None
+        data = None
+        triggered_indexes = None
+        with open(file_to_process, 'r') as f:
+            for num_lines_processed, line in enumerate(
+                tqdm.tqdm(f, total=size_to_process, desc=f"Processing {set} set", unit="line"), start=1):
+
+                if num_lines_processed <= num_already_processed:
+                    continue  # Skip already processed lines
+
+                layer_num, image_num = map(int, line.strip().split(','))
+                if layer_num == 1 or layer_num == 5:
+                    continue  # Skip layer 1 since no PP data and layer 5 since no meltpool images
+
+                if layer_num != prev_layer_num:
+                    prev_layer_num = layer_num
+                    print(f"\r\nProcessing {set} set - Layer {layer_num}")
+
+                    file_path = os.path.join(self.xypt_directory, f"T500_3D_Scan_Strategies_fused_layer{layer_num:04d}.csv")
+                    data = pd.read_csv(file_path, names=['X', 'Y', 'P', 'T'])
+
+                    data, triggered_indexes = compute_all_pp(data)
+
+                idx = triggered_indexes[image_num]
+                row_data = self._extract_row_data(data, idx)
+
+                # Encode each row in the quantum circuit and store the results in the memmap
+                quantum_row_data = np.zeros((row_data.shape[0], self.num_qubits * 3))
+                for i, row in enumerate(row_data):
+                    pp_values = row.tolist()
+                    result = self.encoder.run_circuit(pp_values)
+                    quantum_row_data[i] = result[0]
+
+                self._insert_into_array(set, current_index, row_data.shape[0], quantum_row_data)
+                current_index += row_data.shape[0]
+
+                if num_lines_processed % 100 == 0:  # Save status every 100 lines
+                    status_data[f'{set}_lines_processed'] = num_lines_processed
+                    status_data[f'{set}_current_index'] = current_index
+                    self._save_status_and_array(set, status_data, status_file)
+
+        # Final save of status after processing the entire set
+        status_data[f'{set}_lines_processed'] = size_to_process
+        status_data[f'{set}_current_index'] = current_index
+        self._save_status_and_array(set, status_data, status_file)
+
+    def _get_file_and_size(self, set: str) -> tuple:
+        """
+
+        Args:
+            set: ['train', 'val', or 'test'] specifying which dataset to get file and size for (str)
+
+        Returns:
+            file_to_process: the file containing the indices for this dataset (str)
+            set_size: the number of lines in this dataset file (int)
+        """
+        if set == 'train':
+            file_to_process = self.train_file
+            set_size = self.train_size
+        elif set == 'val':
+            file_to_process = self.val_file
+            set_size = self.val_size
+        else:  # test
+            file_to_process = self.test_file
+            set_size = self.test_size
+        return file_to_process, set_size
+
+    def _insert_into_array(self, set, current_index, num_rows, row_data):
+        """
+        Insert the given row data into the specified array at the current index.
+
+        Args:
+            set: ['train', 'val', or 'test'] specifying which dataset to insert into (str)
+            current_index: The current index in the array where the data should be inserted (int)
+            num_rows: The number of rows of data to insert (int)
+            row_data: The row data to insert (np.ndarray)
+        """
+        if set == 'train':
+            array = self.train_array
+        elif set == 'val':
+            array = self.val_array
+        else:  # test
+            array = self.test_array
+        array[current_index:current_index + row_data.shape[0], :] = row_data
+
+    def _save_status_and_array(self, set, status_data, status_file):
+        """
+        Save the current processing status and the current state of the array/memmap to disk.
+
+        Args:
+            set: ['train', 'val', or 'test'] specifying which dataset's status and array to save (str)
+            status_data: dictionary containing the current processing status to save (dict)
+            status_file: file name where the status_data will be saved (str)
+        """
+        with open(status_file, 'wb') as status_file:
+            pickle.dump(status_data, status_file)
+
+        # Save the current state of the array/memmap as well
+        if self.merge:
+            file_name = os.path.join(self.data_processed_directory, f'{set}_data_quantum_{self.array_name}.npy')
+            if set == 'train':
+                np.save(file_name, self.train_array)
+            elif set == 'val':
+                np.save(file_name, self.val_array)
+            else:  # test
+                np.save(file_name, self.test_array)
+        else:  # For memmaps, we can just flush to save the current state to disk
+            if set == 'train':
+                self.train_array.flush()
+            elif set == 'val':
+                self.val_array.flush()
+            else:  # test
+                self.test_array.flush()
+
+    def _extract_row_data(self, data, idx):
+        """
+        Extract the row data from the data structure at the given index.
+
+        Args:
+            data: data structure containing the data (pd df)
+            idx: Index of the row to extract (int)
+        Returns:
+            Extracted row data (np.ndarray)
+        """
+        # Quantumly encode this data row and the previous 49 rows for a total of 50 rows
+        row_data = data.iloc[max(0, idx - 49):idx + 1]
+        row_data = row_data[self.pps_to_use]
+
+        # Normalize the data so can be used for quantum rotations
+        for param in self.pps_to_use:
+            mean = self.mean_values[param]
+            std = self.std_values[param]
+            row_data[param] = 2 * np.pi * np.tanh((row_data[param] - mean) / std / 3)  # 3-sigma normalization
+
+        if self.merge:
+            # Merge all 50 rows into a single encoding by flattening the data
+            # We keep the same data next to each other (i.e. first all P values, then all dX values, etc.)
+            row_data = row_data.values.flatten(order='F').reshape(1, -1)
+        else:
+            # Change to numpy array for easier indexing later
+            row_data = row_data.values
+        return row_data
+
+if __name__ == "__main__":
+    pass
