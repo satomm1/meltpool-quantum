@@ -4,6 +4,7 @@ import tqdm
 
 import os
 import pickle
+import argparse
 
 from encoder import SimulatorProcessParameterEncoder
 from utils import get_number_of_qubits, PP_TO_USE_7, PP_TO_USE_10, compute_all_pp
@@ -48,6 +49,7 @@ class EncodePPs:
         self.num_xypt_files = len(self.xypt_files)
 
         self.num_qubits = get_number_of_qubits(num_pps, isotropic)
+        print(f"Encodings for {self.array_name} uses {self.num_qubits} qubits.")
         self.encoding_size = int(self.num_qubits * 3)  # 3 for X/Y/Z observables/qubit
         self.encoder = SimulatorProcessParameterEncoder(num_qubits=self.num_qubits, num_pps=num_pps, alpha=alpha,
                                                         num_blocks=num_blocks, isotropic=isotropic, merge=merge,
@@ -56,14 +58,14 @@ class EncodePPs:
 
         # The files specifying train/val/test splits
         # Each row contains: layer_number, image_number
-        self.full_train_file = "./process_parameters/train_indices.txt"
-        self.full_val_file = "./process_parameters/val_indices.txt"
-        self.full_test_file = "./process_parameters/test_indices.txt"
+        self.full_train_file = os.path.join(self.data_processed_directory, "train_indices.txt")
+        self.full_val_file = os.path.join(self.data_processed_directory, "val_indices.txt")
+        self.full_test_file = os.path.join(self.data_processed_directory, "test_indices.txt")
 
         # Subset files for training on a smaller dataset (e.g., for testing purposes or to speed up training)
-        self.train_file = "./process_parameters/train_indices_subset.txt"
-        self.val_file = "./process_parameters/val_indices_subset.txt"
-        self.test_file = "./process_parameters/test_indices_subset.txt"
+        self.train_file = os.path.join(self.data_processed_directory, "train_indices_subset.txt")
+        self.val_file = os.path.join(self.data_processed_directory, "val_indices_subset.txt")
+        self.test_file = os.path.join(self.data_processed_directory, "test_indices_subset.txt")
         self._get_subsets_of_data(percent=0.75, add_more=add_more)
 
         # Size of dataset = number of rows in the files
@@ -520,5 +522,292 @@ class EncodePPs:
             row_data = row_data.values
         return row_data
 
+    def create_subset_index_map(self):
+        """
+        Creates a map from the subset indices in the encoded files to the latent vector indices
+        from the full dataset. Important so that we can match quantum encoded inputs to the
+        latent vector (ground truth) outputs
+
+        Returns:
+            None
+        """
+        self._save_subset_index_map_for_set('train')
+        self._save_subset_index_map_for_set('val',)
+        self._save_subset_index_map_for_set('test')
+
+    def _save_subset_index_map_for_set(self, set: str):
+        """
+        Get the index map for the desired data set
+        Args:
+            set: ['train', 'val', 'test']
+
+        Returns:
+            subset_map
+        """
+        map_list = []
+
+        # Read the subset indices first
+        if set == 'train':
+            file = self.train_file
+        elif set == 'val':
+            file = self.val_file
+        elif set == 'test':
+            file = self.test_file
+        else:
+            raise ValueError("Set must be train/val/test.")
+        with open(file, 'r') as f_subset:
+            subset_lines = f_subset.readlines()
+
+        full_map_file = os.path.join(self.data_processed_directory, f"{set}_data_index_map.pkl")
+        with open(full_map_file, 'rb') as f_full:
+            full_map = pickle.load(f_full)
+
+        counts = 0
+        prev_layer_num = 0
+        for subset_line in subset_lines:
+            subset_line = subset_line.strip()
+            layer_num = int(subset_line.split(',')[0])
+            img_num = int(subset_line.split(',')[1])
+            if layer_num == 1 or layer_num == 5:
+                continue  # Skip layer 1 and 5 since no PP data or meltpool images
+            if layer_num < prev_layer_num:
+                counts = 0  # Reset counts when we move to a new layer
+            prev_layer_num = layer_num
+            # Now check the full map for this layer_num and img_num
+            # Each line of full map is a tuple (layer_num, img_num, full_index)
+            while counts < len(full_map):
+                full_entry = full_map[counts]
+                if full_entry[0] == layer_num and full_entry[1] == img_num:
+                    map_list.append(counts)
+                    counts += 1
+                    break
+                counts += 1
+
+        # Save the map of the subset
+        subset_map_file = os.path.join(self.data_processed_directory,
+                                             f"{set}_data_index_map_{self.array_name}.pkl")
+        with open(subset_map_file, 'wb') as f:
+            pickle.dump(map_list, f)
+        print(f"{set} index map subset created.")
+
+class EncoderVerifier:
+    """
+    Used to verify that the encodings from EncodePPs are correctly computed and saved into their corresponding
+    files
+    """
+
+    def __init__(self, num_pps, isotropic=True, merge=False, num_blocks=1, alpha=1.0,
+                 data_processed_directory="./process_parameters/",
+                 xypt_directory="./process_parameters/XYPT_commands/"):
+        self.isotropic = isotropic
+        self.merge = merge
+        self.num_blocks = num_blocks
+
+        self.array_name = f"subset{'iso' if isotropic else ''}{num_pps}pps_{'50' if merge else ''}"
+
+        self.data_processed_directory = data_processed_directory
+        self.xypt_directory = xypt_directory
+
+        self.num_pps = num_pps
+        if self.num_pps == 7:
+            self.pps_to_use = PP_TO_USE_7
+        elif self.num_pps == 10:
+            self.pps_to_use = PP_TO_USE_10
+        else:
+            raise ValueError("num_pps must be either 7 or 10.")
+
+        if self.merge:
+            self.num_pps *= 50  # Since merging 50 rows of data into one
+
+        self.num_qubits = get_number_of_qubits(num_pps, isotropic)
+        self.encoder = SimulatorProcessParameterEncoder(num_qubits=self.num_qubits, num_pps=num_pps, alpha=alpha,
+                                                        num_blocks=num_blocks, isotropic=isotropic, merge=merge,
+                                                        processed_data_directory=data_processed_directory
+                                                        )
+        # Subset indices
+        self.train_file = os.path.join(self.data_processed_directory, "train_indices_subset.txt")
+        self.val_file = os.path.join(self.data_processed_directory, "val_indices_subset.txt")
+        self.test_file = os.path.join(self.data_processed_directory, "test_indices_subset.txt")
+        # Size of dataset = number of rows in the files
+        self.train_size = sum(1 for _ in open(self.train_file))
+        self.val_size = sum(1 for _ in open(self.val_file))
+        self.test_size = sum(1 for _ in open(self.test_file))
+
+        self.train_array = None
+        self.val_array = None
+        self.test_array = None
+        self._load_arrays()
+
+        # Load mean/std values for the process parameters
+        with open(os.path.join(data_processed_directory, 'pp_mean_std_values.pkl'), 'rb') as f:
+            mean_std_data = pickle.load(f)
+            self.mean_values = mean_std_data['mean_values']
+            self.std_values = mean_std_data['std_values']
+
+        # Count number of layer 1 entries so that we can subtract (assumes all layer 1
+        # entries are at the beginning of the files)
+        with open(self.train_file, 'r') as f:
+            self.num_layer1_entries_train = sum(1 for line in f if line.startswith('1,'))
+        with open(self.val_file, 'r') as f:
+            self.num_layer1_entries_val = sum(1 for line in f if line.startswith('1,'))
+        with open(self.test_file, 'r') as f:
+            self.num_layer1_entries_test = sum(1 for line in f if line.startswith('1,'))
+
+    def _load_arrays(self):
+        if self.merge:
+            train_file = os.path.join(self.data_processed_directory, f'train_data_quantum_{self.array_name}.npy')
+            val_file = os.path.join(self.data_processed_directory, f'val_data_quantum_{self.array_name}.npy')
+            test_file = os.path.join(self.data_processed_directory, f'test_data_quantum_{self.array_name}.npy')
+
+            self.train_array = np.load(train_file)
+            self.val_array = np.load(val_file)
+            self.test_array = np.load(test_file)
+        else:
+            train_file = os.path.join(self.data_processed_directory, f'train_data_quantum_{self.array_name}.mmap')
+            val_file = os.path.join(self.data_processed_directory, f'val_data_quantum_{self.array_name}.mmap')
+            test_file = os.path.join(self.data_processed_directory, f'test_data_quantum_{self.array_name}.mmap')
+
+            self.train_array = np.memmap(filename=train_file,
+                                        mode='r',
+                                        dtype='float32',
+                                        shape=(self.train_size * 50, self.num_qubits*3))
+            self.val_array = np.memmap(filename=val_file,
+                                        mode='r',
+                                        dtype='float32',
+                                        shape=(self.train_size * 50, self.num_qubits*3))
+            self.test_array = np.memmap(filename=test_file,
+                                        mode='r',
+                                        dtype='float32',
+                                        shape=(self.train_size * 50, self.num_qubits*3))
+
+    def verify_encoding(self, training_number: int, set: str) -> bool:
+        """
+        Verifies that the encoding for the given training number and set (train/val/test) is correct by
+        re-encoding the original process parameter values and comparing to the stored encoding.
+
+        Args:
+            training_number: The training number to verify (int)
+            set: The dataset to verify on ['train', 'val', or 'test'] (str)
+        Returns:
+            True if the encoding is correct, False otherwise (bool)
+        """
+        # Extract the layer num and image number
+        if set == 'train':
+            with open(self.train_file, 'r') as f:
+                lines = f.readlines()
+                line = lines[training_number].strip()
+        elif set == 'val':
+            with open(self.val_file, 'r') as f:
+                lines = f.readlines()
+                line = lines[training_number].strip()
+        else:  # test
+            with open(self.test_file, 'r') as f:
+                lines = f.readlines()
+                line = lines[training_number].strip()
+        layer_num, image_num = map(int, line.split(','))
+        if layer_num == 1 or layer_num == 5:
+            raise ValueError("Layer 1 and 5 do not have process parameter data.")
+
+        # Load the process parameter data for this layer
+        pp_file = f"./process_parameters/XYPT_commands/T500_3D_Scan_Strategies_fused_layer{layer_num:04d}.csv"
+        data = pd.read_csv(pp_file, names=['X', 'Y', 'P', 'T'])
+        data, triggered_indexes = compute_all_pp(data)
+        idx = triggered_indexes[image_num]
+
+        if self.merge: # data merged into single row
+            row_data = data.iloc[idx]
+        else: # data not merged, so get the 50 rows of data that were encoded together
+            row_data = data.iloc[max(0, idx - 49):idx + 1]
+
+        # Normalize the data
+        for param in self.pps_to_use:
+            mean = self.mean_values[param]
+            std = self.std_values[param]
+            row_data[param] = 2 * np.pi * np.tanh((row_data[param] - mean) / std / 3)  # 3-sigma normalization
+
+        # Change to numpy array for easier indexing later
+        row_data = row_data.values
+
+        if self.merge:
+            # Merge all 50 rows into a single encoding by flattening the data
+            row_data = row_data.flatten(order='F').reshape(1, -1)
+            result = self.encoder.run_circuit(row_data[0].tolist())
+        else:
+            # Just encoder a few of the rows of data to verify (25 and last row)
+            result = self.encoder.run_circuit([row_data[24].tolist(), row_data[49].tolist()])
+
+        # Extract the stored encoded data
+        if set == 'train':
+            true_index = training_number - self.num_layer1_entries_train
+            if self.merge:
+                stored_encoding = self.train_array[true_index, :]
+            else:
+                stored_encoding = self.train_array[true_index*50:(true_index+1)*50, :]
+        elif set == 'val':
+            true_index = training_number - self.num_layer1_entries_val
+            if self.merge:
+                stored_encoding = self.val_array[true_index, :]
+            else:
+                stored_encoding = self.val_array[true_index*50:(true_index+1)*50, :]
+        else:  # test
+            true_index = training_number - self.num_layer1_entries_test
+            if self.merge:
+                stored_encoding = self.test_array[true_index, :]
+            else:
+                stored_encoding = self.test_array[true_index*50:(true_index+1)*50, :]
+
+        # Compare the re-encoded data to the stored encoding
+        if self.merge:
+            close = np.allclose(result[0], stored_encoding, atol=1e-5)
+        else:
+            close = np.allclose(result[0], stored_encoding[24, :], atol=1e-5) and np.allclose(result[1], stored_encoding[49, :], atol=1e-5)
+
+        if close:
+            print(f"{set} sample {training_number} verified successfully.")
+        else:
+            print(f"{set} sample {training_number} verification failed.")
+
+
 if __name__ == "__main__":
-    pass
+    parser = argparse.ArgumentParser(description='Encode process parameters using a Quantum Circuit.')
+    parser.add_argument('--num_pps', type=int, default=10, help='Number of process parameters to use (7 or 10)')
+    parser.add_argument('--isotropic', action='store_true', help='Whether to use isotropic encoding (default: False)')
+    parser.add_argument('--merge', action='store_true', help='Whether to merge 50 rows of data into one encoding (default: False)')
+    parser.add_argument('--num_blocks', type=int, default=1, help='Number of blocks to use in the quantum circuit (default: 1)')
+    parser.add_argument('--alpha', type=float, default=1.0, help='Alpha parameter for the quantum encoder (default: 1.0)')
+    parser.add_argument('--seed', type=int, default=42, help='Random seed for reproducibility (default: 42)')
+    parser.add_argument('--add_more', action='store_true', help='Whether to add more data to existing subset files (default: False)')
+    parser.add_argument('--xypt_eil', action='store_true', help='Whether to use xypt directory on eil machine (default: False)')
+    parser.add_argument('--encode', action='store_true', help='Whether to perform the encoding (if False, will just prepare the files and arrays)')
+    args = parser.parse_args()
+
+    if parser.xypt_eil:
+        xypt_directory = "../85196AB9232E7202E053245706813DFA2044/Build Command Data/XYPT Commands/"
+    else:
+        xypt_directory = "./process_parameters/XYPT_commands/"
+
+    # Create the encoder object, which will handle loading/creating the arrays and files as well as the encoding process
+    pp_encoder = EncodePPs(num_pps=args.num_pps, isotropic=args.isotropic, merge=args.merge, num_blocks=args.num_blocks,
+                           alpha=args.alpha, seed=args.seed, add_more=args.add_more, xypt_directory=xypt_directory)
+
+    if args.encode:
+        # Perform the encoding and save the results to the appropriate arrays/memmaps and files
+        pp_encoder.encode_pps()
+
+    pp_encoder.create_subset_index_map()
+
+    verifier = EncoderVerifier(num_pps=args.num_pps, isotropic=args.isotropic, merge=args.merge, num_blocks=args.num_blocks,
+                              alpha=args.alpha, xypt_directory=xypt_directory)
+
+    print("evaluating train")
+    random_indices = [439, 10000, 20000, 40000, 160000, 165376, 165377, 165378, 250000, 300000, 379700, 379800, 450000, 550000, 620165]
+    for idx in random_indices:
+        verifier.verify_encoding(idx, set='train')
+
+    print("evaluating val")
+    random_indices = [439, 10000, 20000, 20670, 45000, 77519]
+    for idx in random_indices:
+        verifier.verify_encoding(idx, set='val')
+    print("evaluating test")
+    for idx in random_indices:
+        verifier.verify_encoding(idx, set='test')
