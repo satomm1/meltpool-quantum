@@ -1,6 +1,4 @@
-from qiskit.circuit import QuantumCircuit, Parameter, ParameterVector
-from qiskit.quantum_info import SparsePauliOp
-from qiskit_aer.primitives import EstimatorV2 as Estimator
+from encoder import SimulatorProcessParameterEncoder
 
 from sklearn.cluster import KMeans
 import numpy as np
@@ -10,8 +8,9 @@ import matplotlib.pyplot as plt
 import os
 import time
 import pickle
+import argparse
 
-from utils import *
+from utils import PP_TO_USE_10, compute_all_pp
 PP_TO_USE = PP_TO_USE_10
 
 class ClusterParameters:
@@ -141,7 +140,7 @@ class ClusterParameters:
             row_data = row_data[selected_indices, :]
         return row_data
 
-class EncodeClusters:
+class ClusterEncoder:
     """
     Encodes the cluster centers into quantum circuits for further processing.
     """
@@ -164,62 +163,14 @@ class EncodeClusters:
         # Get mean/std values for the process parameters
         self.mean_values = None
         self.std_values = None
-        self.compute_mean_std_values()
+        self._load_mean_std_values()
 
-        # Create the quantum circuit
+        # Create the quantum enocder
         self.alpha = alpha
-        self.alpha_param = None
-        self.parameters = None
-        self.circuit = None
-        self.bc = None
-        self.estimator = None
-        self.init_circuit()  # Initialize the quantum circuit and backend
-        self.perform_fiducial_init()  # Initialize the fiducial state
-        self._add_parameterized_rotations()
+        self.encoder = SimulatorProcessParameterEncoder(num_qubits=self.num_qubits, num_pps=self.num_pps,
+                                                        alpha=self.alpha, num_blocks=self.num_blocks)
 
-    def init_circuit(self):
-        """
-        Initialize the quantum circuit and estimator backend.
-        """
-        self.circuit = QuantumCircuit(self.num_qubits)
-        self.bc = None  # Placeholder for the bound circuit
-        self.alpha_param = Parameter("α")  # Scaling factor for angle rotations
-
-        # Initialize the simulator using Aer's Estimator V2
-        run_options = {}
-        backend_options = {"method": "matrix_product_state"}
-        self.estimator = Estimator(options={
-            "run_options": run_options,
-            "backend_options": backend_options
-        })
-
-        # Establish the parameters
-        self.parameters = ParameterVector("pp", length=self.num_pps)
-
-    def perform_fiducial_init(self):
-        """
-        Initialize the fiducial state of the qubits
-        These rotations put each qubit in a uniformly random state on the Bloch sphere
-        """
-        # Always perform the sampling to allow for reproducibility
-
-        # First see if we have stored the random angles already
-        # The fiducial angle file depends on the encoding paramters (merged/isotropic/num_pps)
-        fiducial_file = f"fiducial_angles_iso{self.num_pps}.pkl"
-        if os.path.exists(os.path.join(self.data_processed_directory, fiducial_file)):
-            with open(os.path.join(self.data_processed_directory, fiducial_file), 'rb') as f:
-                angles_data = pickle.load(f)
-                theta = angles_data['theta']
-                phi = angles_data['phi']
-        else:
-            raise FileNotFoundError
-
-        # Actually apply the rotations to initialize the fiducial state
-        for i in range(self.num_qubits):
-            self.circuit.ry(theta[i], i)
-            self.circuit.rz(phi[i], i)
-
-    def compute_mean_std_values(self):
+    def _load_mean_std_values(self):
         # Compute mean and std dev for each process parameter across all training files
         # (Requires the processing from process_pp_files2.py to have already been completed)
         if os.path.exists(os.path.join(self.data_processed_directory, 'pp_mean_std_values.pkl')):
@@ -230,105 +181,6 @@ class EncodeClusters:
                 self.std_values = mean_std_data['std_values']
         else:
             raise FileNotFoundError("Mean and std dev values file not found.")
-
-    def _add_parameterized_rotations(self):
-        """
-        Add parameterized rotations to the quantum circuit to encode process parameters.
-        Adds RZZ, RYY, and RXX gates between pairs of qubits for each process parameter.
-        First applies gates to even-indexed qubit pairs, then to odd-indexed pairs,
-        repeating until all process parameters are used. If multiple blocks are specified,
-        the entire sequence is repeated for the specified number of blocks.
-
-        Args:
-            None
-        Returns:
-            None
-        """
-        param_index = 0
-
-        for _ in range(self.num_blocks):
-            while param_index < len(self.parameters):
-                # Iterate through the number of process parameters, only even indices first
-                for i in range(0, self.num_qubits, 2):
-                    if i+1 >= self.num_qubits:
-                        break
-
-                    param = self.parameters[param_index]
-                    self.circuit.rzz(self.alpha_param*param, i, i+1)
-                    self.circuit.ryy(self.alpha_param*param, i, i+1)
-                    self.circuit.rxx(self.alpha_param*param, i, i+1)
-                    param_index += 1
-
-                # Now iterate through odd indices
-                for i in range(1, self.num_qubits, 2):
-                    if i+1 >= self.num_qubits:
-                        break
-
-                    param = self.parameters[param_index]
-                    self.circuit.rzz(self.alpha_param*param, i, i+1)
-                    self.circuit.ryy(self.alpha_param*param, i, i+1)
-                    self.circuit.rxx(self.alpha_param*param, i, i+1)
-                    param_index += 1
-
-            param_index = 0  # Reset for next block
-
-    def _assign_pps(self, pp_values: list = None):
-        """
-        Assign the pp_values to the circuit parameters. If no values are provided,
-        assign random values between 0 and 1.
-
-        Args:
-            pp_values: List of process parameter values to assign (list)
-        Returns:
-            None
-        """
-        if pp_values is not None:
-            if len(pp_values) != len(self.parameters):
-                exception_msg = f"Length of pp_values ({len(pp_values)}) does not match number of parameters ({len(self.parameters)})"
-                raise ValueError(exception_msg)
-        else:
-            # Assign random values between 0 and 1 to each process parameter
-            pp_values = np.random.uniform(0, 1, len(self.parameters))
-        param_dict = {self.parameters[i]: pp_values[i] for i in range(len(self.parameters))}
-        param_dict[self.alpha_param] = self.alpha
-        self.bc = self.circuit.assign_parameters(param_dict)
-
-    def _get_observables(self):
-        """
-        Generate the list of observables (Pauli operators) for each qubit. The order of observables is:
-        X, Y, Z for qubit 0, then X, Y, Z for qubit 1, ...
-
-        Args:
-            None
-        Returns:
-            List of SparsePauliOp observables for each qubit (list)
-        """
-        observables = []
-        for qubit in range(self.num_qubits):
-            # Compute the local Pauli X/Y/Z for each qubit
-            obs_x = SparsePauliOp.from_sparse_list([("X", [qubit], 1)], num_qubits=self.num_qubits)
-            obs_y = SparsePauliOp.from_sparse_list([("Y", [qubit], 1)], num_qubits=self.num_qubits)
-            obs_z = SparsePauliOp.from_sparse_list([("Z", [qubit], 1)], num_qubits=self.num_qubits)
-            observables.extend([obs_x, obs_y, obs_z])
-
-        return observables
-
-    def run_circuit(self):
-        """
-        Run the quantum circuit with the assigned process parameters and return the expectation values
-        for the observables.
-
-        Args:
-            None
-        Returns:
-            Expectation values for each observable (list)
-        """
-        if self.bc is None:
-            self._assign_pps()  # Assign random values if none assigned yet
-
-        observables = self._get_observables()
-        result = self.estimator.run([(self.bc, observables, [])]).result()
-        return result[0].data.evs
 
     def encode_clusters(self):
         """
@@ -346,8 +198,7 @@ class EncodeClusters:
                 cluster_center[index] = 2 * np.pi * np.tanh((cluster_center[index] - mean) / std / 3)  # 3-sigma normalization
 
             cluster_center = cluster_center.values  # Convert to numpy array
-            self._assign_pps(cluster_center.tolist())
-            result = self.run_circuit()
+            result = self.encoder.run_circuit(cluster_center)
             self.encoded_clusters[i, :] = result
             i += 1
 
@@ -359,18 +210,28 @@ class EncodeClusters:
 
 if __name__ == "__main__":
 
+    parser = argparse.ArgumentParser(description="Cluster process parameters and encode cluster centers.")
+    parser.add_argument("--kmeans", action="store_true", help="Whether to perform KMeans clustering (if False, will load existing model)")
+    parser.add_argument("--encode", action="store_true", help="Whether to encode the cluster centers into quantum circuits")
+    args = parser.parse_args()
+
     xypt_directory = "./process_parameters/XYPT_commands"
     pp_directory = "./process_parameters"
+    k_means_path = os.path.join(pp_directory, "kmeans_10000_clusters.pkl")
 
     np.random.seed(169846)
 
-    clusterer = ClusterParameters(xypt_directory, pp_directory)
+    if args.kmeans:
+        clusterer = ClusterParameters(xypt_directory, pp_directory)
+        if os.path.exists(k_means_path):
+            with open(k_means_path, 'rb') as f:
+                kmeans = pickle.load(f)
+            print(f"Loaded existing KMeans model from {k_means_path}")
+        else:
+            kmeans = clusterer.cluster()
+        clusterer.evaluate_clustering(kmeans)
 
-    k_means_path = os.path.join(pp_directory, "kmeans_10000_clusters.pkl")
-    if os.path.exists(k_means_path):
-        with open(k_means_path, 'rb') as f:
-            kmeans = pickle.load(f)
-        print(f"Loaded existing KMeans model from {k_means_path}")
-    else:
-        kmeans = clusterer.cluster()
-    clusterer.evaluate_clustering(kmeans)
+    if args.encode:
+        # quantum encode the cluster centers
+        encoder = ClusterEncoder(k_means_path, num_blocks=1)
+        encoder.encode_clusters()
