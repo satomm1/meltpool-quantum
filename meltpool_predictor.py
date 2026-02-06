@@ -276,7 +276,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Train and evaluate Meltpool LSTM model.")
     parser.add_argument('--dataset', type=str, required=True, choices=['classical', 'quantum'])
     parser.add_argument('--nn_type', type=str, required=True, choices=['lstm', 'nn'], help='Type of neural network to use: lstm or nn')
-    parser.add_argument('--num_pps', type=int, required=True, choices=[7, 10], help='Number of process parameters to use (7 or 10)')
+    # parser.add_argument('--num_pps', type=int, required=True, choices=[7, 10], help='Number of process parameters to use (7 or 10)')
     parser.add_argument('--name', type=str, default='lstm', help='Filename to save/load the trained model')
     parser.add_argument('--num_layers', type=int, default=4, help='Number of LSTM/NN layers')
     parser.add_argument('--num_epochs', type=int, default=20, help='Number of training epochs')
@@ -297,15 +297,15 @@ if __name__ == "__main__":
     num_epochs = args.num_epochs
     learning_rate = args.lr
     nn_type = args.nn_type
-    num_pps = args.num_pps
+    # num_pps = args.num_pps
     resume_training = args.resume
 
-    if num_pps == 7:
+    if args.nn_type == 'nn':
         PP_TO_USE = PP_TO_USE_7
-    elif num_pps == 10:
+    elif args.nn_type == 'lstm':
         PP_TO_USE = PP_TO_USE_10
     else:
-        raise ValueError("num_pps must be either 7 or 10.")
+        raise ValueError("nn_type must be 'lstm' or 'nn'.")
 
     if args.dataset == 'quantum':
         if nn_type == 'lstm':
@@ -313,7 +313,7 @@ if __name__ == "__main__":
             num_parameters = int(3*(len(PP_TO_USE) + 1))
         else:  # nn_type == 'nn':
             print("Using quantum-encoded process parameters with NN.")
-            num_qubits =  int(np.ceil(num_pps * 50 / 3) + 1)
+            num_qubits =  int(np.ceil(len(PP_TO_USE) * 50 / 3) + 1)
             num_parameters = num_qubits * 3
     else:  # Classical
         print("Using classical process parameters.")

@@ -51,7 +51,7 @@ class MeltpoolDataset(Dataset):
             self.data_length = len(PP_TO_USE_10)
         else: # quantum
             if self.merged:
-                self.data_length = 3*np.ceil(len(PP_TO_USE_7*50/3)+1)  # 3 outputs for each qubit
+                self.data_length = 3*np.ceil(len(PP_TO_USE_7)*50/3+1)  # 3 outputs for each qubit
             else:
                 self.data_length = 3*(len(PP_TO_USE_10) + 1) # 3 outputs for each qubit
 
