@@ -541,7 +541,43 @@ class QuantumComputerProcessParameterEncoder(ProcessParameterEncoder):
             # Don't save if using fake backend
             self._save_results(results, parameters, job.job_id())  # Save the results to a file for future reference
 
-        return results
+        # Get expectation values from the counts results
+        exp_val = self._compute_expectation_values(results)
+        return exp_val
+
+    def _compute_expectation_values(self, counts):
+        """
+        Compute the expectation values of the observables based on the raw counts from the measurements.
+        This method can be used to analyze the noise characteristics of the quantum device by comparing
+        the expectation values for different sets of parameters and different observables.
+
+        Args:
+            counts: The raw counts for each measurement outcome, which can be used to compute the expectation
+                    values of the observables.
+        Returns:
+            expectation_values: The computed expectation values for each observable based on the raw counts.
+        """
+        expectation_values = []
+        observables = self._get_observables()
+        for i, res in enumerate(counts):
+            x_counts = res['x_counts']
+            y_counts = res['y_counts']
+            z_counts = res['z_counts']
+
+            expected_value = []
+            for _, observable in enumerate(observables):
+                if observable.paulis[0].to_label().find('X') != -1:
+                    counts = x_counts
+                elif observable.paulis[0].to_label().find('Y') != -1:
+                    counts = y_counts
+                elif observable.paulis[0].to_label().find('Z') != -1:
+                    counts = z_counts
+                else:
+                    raise ValueError("Observable must be a Pauli X, Y, or Z operator.")
+                expected_value.append(compute_expectation_value(counts, observable))
+            expectation_values.append(np.array(expected_value))
+        return expectation_values
+
 
     def _save_results(self, results, parameters, job_id):
         """
@@ -592,23 +628,6 @@ if __name__ == "__main__":
     quantum_encoder = QuantumComputerProcessParameterEncoder(num_qubits=num_qubits, num_pps=num_pps, num_blocks=1,
                                                              alpha=1.0, isotropic=True, merge=False, fake=True)
     quantum_results = quantum_encoder.run_circuit(parameters, shots=18000)
+    for result in quantum_results:
+        print("Expectation values of observables for set (Real):\r\n", result)
 
-    for i, res in enumerate(quantum_results):
-        x_counts = res['x_counts']
-        y_counts = res['y_counts']
-        z_counts = res['z_counts']
-
-        expected_value = []
-        for _, observable in enumerate(encoder.observables):
-            if observable.paulis[0].to_label().find('X') != -1:
-                counts = x_counts
-            elif observable.paulis[0].to_label().find('Y') != -1:
-                counts = y_counts
-            elif observable.paulis[0].to_label().find('Z') != -1:
-                counts = z_counts
-            else:
-                raise ValueError("Observable must be a Pauli X, Y, or Z operator.")
-            expected_value.append(compute_expectation_value(counts, observable))
-
-
-        print("Expectation values for parameter set", i+1, ":\r\n", np.array(expected_value))
