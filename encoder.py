@@ -12,6 +12,8 @@ import os
 import pickle
 import json
 
+from utils import compute_expectation_value
+
 class Encoder:
     """
     Create a base encoder class that can be used to encode classical data into quantum states.
@@ -222,6 +224,23 @@ class ProcessParameterEncoder(Encoder):
 
             param_index = 0  # Reset for next block
 
+    def _get_observables(self):
+        """
+        Generates the list of observables (Pauli Operators) for each qubit. Order of observables is
+        X1, Y1, Z1, X2, Y2, Z2, ..., Xn, Yn, Zn for n qubits.
+        Returns:
+            observables: A list of SparsePauliOp objects representing the Pauli X, Y, Z operators for each qubit.
+        """
+        observables = []
+        for qubit in range(self.num_qubits):
+            # Compute the local Pauli X/Y/Z for each qubit
+            obs_x = SparsePauliOp.from_sparse_list([("X", [qubit], 1)], num_qubits=self.num_qubits)
+            obs_y = SparsePauliOp.from_sparse_list([("Y", [qubit], 1)], num_qubits=self.num_qubits)
+            obs_z = SparsePauliOp.from_sparse_list([("Z", [qubit], 1)], num_qubits=self.num_qubits)
+            observables.extend([obs_x, obs_y, obs_z])
+
+        return observables
+
     def bind_parameters(self, parameters):
         """
         Bind the parameters of the circuit to the given values. The parameters should be a list of values
@@ -266,23 +285,6 @@ class SimulatorProcessParameterEncoder(ProcessParameterEncoder):
             "run_options": run_options,
             "backend_options": backend_options
         })
-
-    def _get_observables(self):
-        """
-        Generates the list of observables (Pauli Operators) for each qubit. Order of observables is
-        X1, Y1, Z1, X2, Y2, Z2, ..., Xn, Yn, Zn for n qubits.
-        Returns:
-            observables: A list of SparsePauliOp objects representing the Pauli X, Y, Z operators for each qubit.
-        """
-        observables = []
-        for qubit in range(self.num_qubits):
-            # Compute the local Pauli X/Y/Z for each qubit
-            obs_x = SparsePauliOp.from_sparse_list([("X", [qubit], 1)], num_qubits=self.num_qubits)
-            obs_y = SparsePauliOp.from_sparse_list([("Y", [qubit], 1)], num_qubits=self.num_qubits)
-            obs_z = SparsePauliOp.from_sparse_list([("Z", [qubit], 1)], num_qubits=self.num_qubits)
-            observables.extend([obs_x, obs_y, obs_z])
-
-        return observables
 
     def run_circuit(self, parameters):
         """
@@ -583,10 +585,30 @@ if __name__ == "__main__":
     parameter2 = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]  # Another set of parameter values for testing
     parameters = [parameter1, parameter2]  # Combine the parameter sets into a list
     results = encoder.run_circuit(parameters)
-    print("Expectation values of observables for the given parameters:", results)
+    for result in results:
+        print("Expectation values of observables for set:\r\n", result)
 
     # Now use the QuantumComputerProcessParameterEncoder to run on a real device (uncomment the lines below to run on a real device)
     quantum_encoder = QuantumComputerProcessParameterEncoder(num_qubits=num_qubits, num_pps=num_pps, num_blocks=1,
                                                              alpha=1.0, isotropic=True, merge=False, fake=True)
-    quantum_results = quantum_encoder.run_circuit(parameters, shots=4096)
-    print("Counts for each observable from the real quantum device:", quantum_results)
+    quantum_results = quantum_encoder.run_circuit(parameters, shots=18000)
+
+    for i, res in enumerate(quantum_results):
+        x_counts = res['x_counts']
+        y_counts = res['y_counts']
+        z_counts = res['z_counts']
+
+        expected_value = []
+        for _, observable in enumerate(encoder.observables):
+            if observable.paulis[0].to_label().find('X') != -1:
+                counts = x_counts
+            elif observable.paulis[0].to_label().find('Y') != -1:
+                counts = y_counts
+            elif observable.paulis[0].to_label().find('Z') != -1:
+                counts = z_counts
+            else:
+                raise ValueError("Observable must be a Pauli X, Y, or Z operator.")
+            expected_value.append(compute_expectation_value(counts, observable))
+
+
+        print("Expectation values for parameter set", i+1, ":\r\n", np.array(expected_value))

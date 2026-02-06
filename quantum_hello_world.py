@@ -25,6 +25,8 @@ from matplotlib import pyplot as plt
 import random
 from collections import Counter
 
+from utils import compute_expectation_value
+
 def create_bell_state_circuit():
     """
     Create a simple Bell state (entangled state) quantum circuit.
@@ -390,30 +392,6 @@ def create_subset_counts(original_counts, subset_size) -> dict:
     subsample_counts = Counter(subsample_list)
 
     return dict(subsample_counts)
-
-def compute_expectation_value(counts, observable):
-    """
-    Compute the expectation value of a given observable from measurement counts.
-
-    Args:
-        counts: Measurement results as a dictionary
-        observable: SparsePauliOp representing the observable
-    Returns:
-        float: Expectation value of the observable (0 to 1)
-    """
-    total_shots = sum(counts.values())
-    expectation_value = 0.0
-
-    for bitstring, count in counts.items():
-        # Convert bitstring to +1/-1 eigenvalue
-        eigenvalue = 1
-        for qubit_index, pauli in enumerate(observable.paulis[0].to_label()):
-            if pauli != 'I':  # Only consider non-identity Paulis
-                if bitstring[len(bitstring) - 1 - qubit_index] == '1':
-                    eigenvalue *= -1  # Flip sign for '1' measurement
-        expectation_value += eigenvalue * (count / total_shots)
-
-    return expectation_value
 
 
 def main():

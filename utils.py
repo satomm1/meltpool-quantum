@@ -117,3 +117,27 @@ def get_number_of_qubits(num_pps: int, is_isotropic: bool):
     print("Number of qubits:", num_qubits)
 
     return int(num_qubits)
+
+def compute_expectation_value(counts, observable):
+    """
+    Compute the expectation value of a given observable from measurement counts.
+
+    Args:
+        counts: Measurement results as a dictionary
+        observable: SparsePauliOp representing the observable
+    Returns:
+        float: Expectation value of the observable (0 to 1)
+    """
+    total_shots = sum(counts.values())
+    expectation_value = 0.0
+
+    for bitstring, count in counts.items():
+        # Convert bitstring to +1/-1 eigenvalue
+        eigenvalue = 1
+        for qubit_index, pauli in enumerate(observable.paulis[0].to_label()):
+            if pauli != 'I':  # Only consider non-identity Paulis
+                if bitstring[qubit_index] == '1':
+                    eigenvalue *= -1  # Flip sign for '1' measurement
+        expectation_value += eigenvalue * (count / total_shots)
+
+    return expectation_value
