@@ -1,6 +1,8 @@
 # meltpool-quantum
 
-A basic Qiskit project for running quantum algorithms on IBM's quantum computers.
+- Encodes LPBF process parameters using quantum circuits.
+- Uses quantum encoded process parameters with classical machine learning to predict melt pool shapes.
+- Tests on a small dataset that uses a real quantum computer for inference.
 
 ## Prerequisites
 
@@ -40,47 +42,23 @@ python quantum_hello_world.py
 ```
 
 This will:
-1. Create a quantum circuit that generates an entangled Bell state
-2. Run the circuit on a local simulator
+1. Create a quantum circuit that generates a quantum state.
+2. Run the circuit on a local simulator/fake backend/real quantum hardware (if enabled).
 3. Display the measurement results
-
-### Running on Real Quantum Hardware
-
-To run on actual IBM quantum computers, edit `quantum_hello_world.py` and uncomment these lines near the end of the `main()` function:
-
-```python
-# print("\n" + "=" * 60)
-# ibm_results = run_on_ibm_quantum(circuit)
-```
 
 Make sure you have saved your IBM Quantum account credentials first!
 
-## What's Included
+## Quantum Encoding
 
-- **quantum_hello_world.py**: A basic example demonstrating:
-  - How to create a quantum circuit
-  - How to run on a simulator
-  - How to run on real IBM quantum hardware
-  - Bell state creation (quantum entanglement demonstration)
+`encoder.py`:
+- Implements quantum encoding for LPBF process parameters (using Qiskit).
+- Exposes a `SimulatorProcessParameterEncoder` class that encodes process parameters with a simulator
+- Exposes a `QuantumComputerProcessParameterEncoder` class that encodes process parameters and runs on real quantum hardware.
 
-- **requirements.txt**: Python dependencies including:
-  - Qiskit: The main quantum computing SDK
-  - qiskit-ibm-runtime: For accessing IBM quantum computers
 
-## Next Steps
 
-After running the basic example, you can:
+## Melt Pool Prediction
 
-1. Modify the circuit in `quantum_hello_world.py` to experiment with different quantum gates
-2. Explore Qiskit's documentation: https://qiskit.org/documentation/
-3. Try different quantum algorithms (Grover's, Shor's, VQE, etc.)
-4. Access IBM's quantum tutorials: https://learning.quantum.ibm.com/
-
-## Resources
-
-- [Qiskit Documentation](https://qiskit.org/documentation/)
-- [IBM Quantum](https://quantum.ibm.com/)
-- [IBM Quantum Learning](https://learning.quantum.ibm.com/)
 
 ## License
 
