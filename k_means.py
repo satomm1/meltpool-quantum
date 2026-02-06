@@ -210,6 +210,76 @@ class ClusterEncoder:
         np.save(encoded_file, self.encoded_clusters)
         print(f"Encoded clusters saved to {encoded_file}")
 
+def map_data_to_clusters(cluster_centers, pp_directory, xypt_directory):
+    """
+    Creates a file that contains a map from each datapoint to its closest cluster center.
+    Used in a pytorch Dataset to quickly load the correct encoded cluster center for each
+    data point during training.
+
+    Returns:
+        None
+    """
+    print("Mapping data points to closest cluster centers (this may take a while)...")
+    print("    Beginning with train set...")
+    _map_set_to_cluster('train', cluster_centers, pp_directory, xypt_directory)
+    print("    Beginning with val set...")
+    _map_set_to_cluster('val', cluster_centers, pp_directory, xypt_directory)
+    print("    Beginning with test set...")
+    _map_set_to_cluster('test', cluster_centers, pp_directory, xypt_directory)
+
+def _map_set_to_cluster(set: str, cluster_centers, pp_directory, xypt_directory):
+    """
+    Maps a set of data points to their closest cluster centers.
+
+    Args:
+        set: Name of the set to map (e.g., "train", "val", "test")
+    Returns:
+        None
+    """
+    # Read the txt file containing layer_num,image_num for the full set of sample
+    indices_file = os.path.join(pp_directory, f"{set}_indices.txt")
+    indices = np.loadtxt(indices_file, dtype=int, delimiter=",")
+
+    # Prepare to save the mapping from each data point to its closest cluster center
+    # We will write line by line to avoid memory issues
+    cluster_map_file = os.path.join(pp_directory, f"{set}_cluster_mapping.txt")
+    if os.path.exists(cluster_map_file):
+        # If file already exists, clear it
+        open(cluster_map_file, 'w').close()
+
+    prev_layer_num = None
+    data = None
+    triggered_indexes = None
+    for layer_num, image_num in indices:
+
+        if layer_num == 1 or layer_num == 5:
+            continue  # Skip layers 1 and 5
+
+        if layer_num != prev_layer_num:
+            prev_layer_num = layer_num
+            print(f"        Processing Layer {layer_num}")
+
+            file_path = os.path.join(xypt_directory, f"T500_3D_Scan_Strategies_fused_layer{layer_num:04d}.csv")
+            data = pd.read_csv(file_path, names=['X', 'Y', 'P', 'T'])
+
+            data, triggered_indexes = compute_all_pp(data)
+
+        idx = triggered_indexes[image_num]
+        row_data = data.iloc[max(0, idx - 49):idx + 1]
+        row_data = row_data[PP_TO_USE].values
+
+        # Map each row of row_data to the closest cluster center and save the mapping to a file
+        cluster_mapping = np.zeros(row_data.shape[0], dtype=int)
+        for i in range(row_data.shape[0]):
+            distances = np.linalg.norm(cluster_centers - row_data[i, :], axis=1)
+            closest_cluster = np.argmin(distances)
+            cluster_mapping[i] = closest_cluster
+
+        # Save the cluster mapping to a file
+        with open(cluster_map_file, 'a') as f:
+            for cluster_idx in cluster_mapping:
+                f.write(f"{cluster_idx}\n")
+
 
 if __name__ == "__main__":
 
@@ -240,3 +310,12 @@ if __name__ == "__main__":
         # quantum encode the cluster centers
         encoder = ClusterEncoder(k_means_path, num_blocks=1)
         encoder.encode_clusters()
+
+    # Map each data point to its closest cluster center and save the mapping to a file
+    # This is used in the PyTorch Dataset to quickly load the correct encoded cluster center for
+    # each data point during training
+    if os.path.exists(k_means_path):
+        with open(k_means_path, 'rb') as f:
+            kmeans = pickle.load(f)
+        cluster_centers = kmeans.cluster_centers_
+        map_data_to_clusters(cluster_centers, pp_directory, xypt_directory)
