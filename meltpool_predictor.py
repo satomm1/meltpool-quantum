@@ -11,6 +11,7 @@ import matplotlib.pyplot as plt
 import argparse
 
 from unet import ConvAutoencoder
+from torch_meltpool_datasets import MeltpoolDataset, KMeansMeltpoolDataset
 from utils import *
 
 # device
@@ -19,101 +20,6 @@ DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 PP_TO_USE_10 = ['P', 'dX', 'dY', 'VX', 'VY', 'V', 'AX', 'AY', 'A', 'ED']  # Process parameters to use
 PP_TO_USE_7 = ['P', 'dX', 'dY', 'VX', 'VY', 'V', 'ED']  # Process parameters to use
 
-class MachineParameterDataset(Dataset):
-    """
-    Custom Dataset for loading machine parameter sequences and their target latent vectors.
-    """
-    def __init__(self, mmap_location: str, index_location: str,
-                 target_latent_vectors_location: str, data_type: str = 'classical',
-                 num_pps_to_use: int = 10, merged: bool = False):
-        """
-        Args:
-            mmap_location (str): Path to the memory-mapped file containing the data.
-            index_location (str): Path to the index file specifying sequences and targets.
-        """
-        if data_type not in ['classical', 'quantum']:
-            raise ValueError("data_type must be either 'classical' or 'quantum'")
-        self.num_pps_to_use = num_pps_to_use
-        self.merged = merged
-
-        self.data_type = data_type
-        # Set data length based on data type
-        if data_type == 'classical':
-            self.data_length = len(PP_TO_USE_10)
-        else:  # Quantum
-            self.data_length = (len(PP_TO_USE_10) + 1) * 3  # 3 parameters/qubit from quantum encoding
-
-        # Load the index_location with pickle
-        with open(index_location, "rb") as f:
-            self.index_map = pickle.load(f)
-        self.num_samples = len(self.index_map)
-
-        # Load the process parameter memory map
-        mmap_shape = (self.num_samples*50, self.data_length)  # Assuming each sequence has 50 time steps
-        self.X = np.memmap(mmap_location, dtype=np.float32, mode="r", shape=mmap_shape)
-
-        self.target_latent_vectors = torch.load(target_latent_vectors_location, map_location="cpu")
-
-    def __len__(self):
-        # Return the total number of samples
-        return self.num_samples
-
-    def __getitem__(self, idx):
-        # Get the sequence indices and target index from the index map
-        pp = self.X[idx*50:(idx+1)*50]  # Sequence of 50 time steps
-        if self.data_type == 'classical':
-            target = self.target_latent_vectors[idx]
-
-            if self.num_pps_to_use == 7:
-                # Select only the specified process parameters
-                pp = pp[:, [PP_TO_USE_10.index(pp_name) for pp_name in PP_TO_USE_7]]
-            if self.merged:
-                # Flatten the sequence into a single row
-                pp = pp.flatten()
-        else:  # Quantum
-            latent_idx = self.index_map[idx]
-            target = self.target_latent_vectors[latent_idx]
-
-        # Convert to torch tensors
-        pp = torch.tensor(pp, dtype=torch.float32)
-        return pp, target
-
-class MergedMachineParameterDataset(Dataset):
-    """
-    Custom Dataset for loading machine parameter sequences and their target latent vectors.
-    """
-    def __init__(self, data_location: str, index_location: str, target_latent_vectors_location: str, num_parameters=1):
-        """
-        Args:
-            data_location (str): Path to the npy file containing the data.
-            index_location (str): Path to the index file that give map from idx -> target latent vector.
-        """
-        self.data_length = num_parameters
-
-        # Load the index_location with pickle
-        with open(index_location, "rb") as f:
-            self.index_map = pickle.load(f)
-        self.num_samples = len(self.index_map)
-
-        # Load the process parameter memory map
-        self.X = np.load(data_location)
-
-        self.target_latent_vectors = torch.load(target_latent_vectors_location, map_location="cpu")
-
-    def __len__(self):
-        # Return the total number of samples
-        return self.num_samples
-
-    def __getitem__(self, idx):
-        # In this merged dataset, each sample is already a single row
-        pp = self.X[idx]
-        latent_idx = self.index_map[idx]
-        target = self.target_latent_vectors[latent_idx]
-
-        # Convert to torch tensors
-        pp = torch.tensor(pp, dtype=torch.float32)
-        return pp, target
-
 
 class MeltpoolLSTM(nn.Module):
     """
@@ -121,10 +27,12 @@ class MeltpoolLSTM(nn.Module):
     Configurable to use either all classical inputs or a hybrid quantum-classical approach.
     """
 
-    def __init__(self, num_parameters, latent_dim, lstm_hidden_size=256, lstm_num_layers=2, dropout_prob=0.2):
+    def __init__(self, num_parameters, latent_dim, lstm_hidden_size=256, lstm_num_layers=2,
+                 dropout_prob=0.2):
         """
         Args:
-            num_parameters (int): The number of features in the input sequence (e.g., 5 machine parameters).
+            num_parameters (int): The number of features in the input sequence (e.g.,
+                                    5 machine parameters).
             latent_dim (int): The dimension of the target 1D latent vector (e.g., 512).
             lstm_hidden_size (int): The number of features in the LSTM hidden state.
             lstm_num_layers (int): The number of stacked LSTM layers.
@@ -147,7 +55,8 @@ class MeltpoolLSTM(nn.Module):
             dropout=dropout_prob if lstm_num_layers > 1 else 0  # Dropout is only applied between LSTM layers
         )
 
-        # Don't need to initialize parameters randomly manually since nn.LSTM already initializes them
+        # Don't need to initialize parameters randomly manually since nn.LSTM already initializes
+        # them
 
         # A dropout layer for regularization before the final prediction
         self.dropout = nn.Dropout(dropout_prob)
@@ -160,7 +69,8 @@ class MeltpoolLSTM(nn.Module):
         """
         The forward pass of the model.
         Args:
-            x (torch.Tensor): The input tensor of shape (batch_size, lookback_window, num_parameters).
+            x (torch.Tensor): The input tensor of shape (batch_size, lookback_window,
+                                num_parameters).
 
         Returns:
             torch.Tensor: The predicted latent vector of shape (batch_size, latent_dim).
@@ -214,11 +124,11 @@ class MeltpoolNN(nn.Module):
         # Expect input shape: (batch_size, input_size)
         return self.predictor(x)
 
-def train_LSTM(model, criterion, optimizer, train_loader, val_loader, num_epochs=10,
-                      start_from_checkpoint=False,
-                      checkpoint_path="checkpoints/lstm_checkpoint.pth",
-                      best_model_path="models/lstm_best.pth",
-                      log_dir="runs/lstm_experiment"):
+def train_network(model, criterion, optimizer, train_loader, val_loader, num_epochs=10,
+                  start_from_checkpoint=False,
+                  checkpoint_path="checkpoints/lstm_checkpoint.pth",
+                  best_model_path="models/lstm_best.pth",
+                  log_dir="runs/lstm_experiment"):
 
     # Initialize TensorBoard writer
     writer = SummaryWriter(log_dir)
@@ -316,7 +226,7 @@ def train_LSTM(model, criterion, optimizer, train_loader, val_loader, num_epochs
     writer.close()
     return model
 
-def test_LSTM(model, criterion, test_loader):
+def test_network(model, criterion, test_loader):
     model.eval()
     test_loss = 0.0
     with torch.no_grad():
@@ -394,12 +304,14 @@ if __name__ == "__main__":
         PP_TO_USE = PP_TO_USE_7
     elif num_pps == 10:
         PP_TO_USE = PP_TO_USE_10
+    else:
+        raise ValueError("num_pps must be either 7 or 10.")
 
     if args.dataset == 'quantum':
         if nn_type == 'lstm':
             print("Using quantum-encoded process parameters with LSTM.")
             num_parameters = int(3*(len(PP_TO_USE) + 1))
-        elif nn_type == 'nn':
+        else:  # nn_type == 'nn':
             print("Using quantum-encoded process parameters with NN.")
             num_qubits =  int(np.ceil(num_pps * 50 / 3) + 1)
             num_parameters = num_qubits * 3
@@ -407,63 +319,8 @@ if __name__ == "__main__":
         print("Using classical process parameters.")
         if nn_type == 'lstm':
             num_parameters = len(PP_TO_USE)  # Number of process parameters used
-        elif nn_type == 'nn':
+        else:  # nn_type == 'nn':
             num_parameters = len(PP_TO_USE) * 50  # Flattened sequence length
-
-    if not args.test_only:
-        # Get train and validation datasets/dataloaders
-        if args.dataset == 'quantum':
-
-            if nn_type == 'lstm':
-                # Create datasets and dataloaders
-                train_dataset = MachineParameterDataset(
-                    mmap_location="./process_parameters/train_data_quantum_subset_all.mmap",
-                    index_location="./process_parameters/train_data_index_map_subset.pkl",
-                    target_latent_vectors_location="./process_parameters/train_latent_vectors.pt",
-                    data_type='quantum'
-                )
-                val_dataset = MachineParameterDataset(
-                    mmap_location="./process_parameters/val_data_quantum_subset.mmap",
-                    index_location="./process_parameters/val_data_index_map_subset.pkl",
-                    target_latent_vectors_location="./process_parameters/val_latent_vectors.pt",
-                    data_type='quantum'
-                )
-            elif nn_type == 'nn':
-                # Create datasets and dataloaders for the NN model
-                # (This dataset has only one row per sample since NN doesn't use sequences)
-                train_dataset = MergedMachineParameterDataset(
-                    data_location="./process_parameters/train_data_quantum_subset7_50.npy",
-                    index_location="./process_parameters/train_data_index_map_subset.pkl",
-                    target_latent_vectors_location="./process_parameters/train_latent_vectors.pt",
-                    num_parameters=num_parameters
-                )
-                val_dataset = MergedMachineParameterDataset(
-                    data_location="./process_parameters/val_data_quantum_subset7_50.npy",
-                    index_location="./process_parameters/val_data_index_map_subset.pkl",
-                    target_latent_vectors_location="./process_parameters/val_latent_vectors.pt",
-                    num_parameters=num_parameters
-                )
-        else:  # Classical
-            # Create datasets and dataloaders
-
-            train_dataset = MachineParameterDataset(
-                mmap_location="./process_parameters/train_data.mmap",
-                index_location="./process_parameters/train_data_index_map.pkl",
-                target_latent_vectors_location="./process_parameters/train_latent_vectors.pt",
-                data_type='classical',
-                num_pps_to_use=num_pps,
-                merged=True if nn_type == 'nn' else False
-            )
-            val_dataset = MachineParameterDataset(
-                mmap_location="./process_parameters/val_data.mmap",
-                index_location="./process_parameters/val_data_index_map.pkl",
-                target_latent_vectors_location="./process_parameters/val_latent_vectors.pt",
-                data_type='classical',
-                num_pps_to_use=num_pps,
-                merged=True if nn_type == 'nn' else False
-            )
-        train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
-        val_loader = DataLoader(val_dataset, batch_size=batch_size, shuffle=False)
 
     # Initialize model, loss function, and optimizer
     if nn_type == 'lstm':
@@ -474,7 +331,7 @@ if __name__ == "__main__":
             lstm_num_layers=lstm_num_layers,
             dropout_prob=dropout_prob
         ).to(DEVICE)
-    elif nn_type == 'nn':
+    else:  # nn_type == 'nn':
         model = MeltpoolNN(
             input_size=num_parameters,
             latent_dim=latent_dim,
@@ -487,10 +344,68 @@ if __name__ == "__main__":
     best_model_path = f"models/{args.name}_best.pth"
 
     if not args.test_only:
+        # Get train and validation datasets/dataloaders
+        if args.dataset == 'quantum':
+
+            if nn_type == 'lstm':
+                # Create datasets and dataloaders
+                train_dataset = MeltpoolDataset(
+                    data_location="./process_parameters/train_data_quantum_subset_all.mmap",
+                    target_latent_vectors_location="./process_parameters/train_latent_vectors.pt",
+                    index_location="./process_parameters/train_data_index_map_subset.pkl",
+                    data_type='quantum',
+                    merged=False
+                )
+                val_dataset = MeltpoolDataset(
+                    data_location="./process_parameters/val_data_quantum_subset.mmap",
+                    target_latent_vectors_location="./process_parameters/val_latent_vectors.pt",
+                    index_location="./process_parameters/val_data_index_map_subset.pkl",
+                    data_type='quantum',
+                    merged=False
+                )
+            elif nn_type == 'nn':
+                # Create datasets and dataloaders for the NN model
+                # (This dataset has only one row per sample since NN doesn't use sequences)
+                train_dataset = MeltpoolDataset(
+                    data_location="./process_parameters/train_data_quantum_subset7_50.npy",
+                    target_latent_vectors_location="./process_parameters/train_latent_vectors.pt",
+                    index_location="./process_parameters/train_data_index_map_subset.pkl",
+                    data_type='quantum',
+                    merged=True
+                )
+                val_dataset = MeltpoolDataset(
+                    data_location="./process_parameters/val_data_quantum_subset7_50.npy",
+                    target_latent_vectors_location="./process_parameters/val_latent_vectors.pt",
+                    index_location="./process_parameters/val_data_index_map_subset.pkl",
+                    data_type='quantum',
+                    merged=True
+                )
+            else:
+                raise ValueError("nn_type must be 'lstm' or 'nn'.")
+        else:  # Classical
+            # Create datasets and dataloaders
+
+            train_dataset = MeltpoolDataset(
+                data_location="./process_parameters/train_data.mmap",
+                target_latent_vectors_location="./process_parameters/train_latent_vectors.pt",
+                index_location="./process_parameters/train_data_index_map.pkl",
+                data_type='classical',
+                merged=True if nn_type == 'nn' else False
+            )
+            val_dataset = MeltpoolDataset(
+                data_location="./process_parameters/val_data.mmap",
+                target_latent_vectors_location="./process_parameters/val_latent_vectors.pt",
+                index_location="./process_parameters/val_data_index_map.pkl",
+                data_type='classical',
+                merged=True if nn_type == 'nn' else False
+            )
+        train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
+        val_loader = DataLoader(val_dataset, batch_size=batch_size, shuffle=False)
+
         # Train the model
         optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate)
         log_dir = f"runs/{args.name}"
-        train_LSTM(
+        train_network(
             model=model,
             criterion=criterion,
             optimizer=optimizer,
@@ -506,26 +421,27 @@ if __name__ == "__main__":
     # Get test dataset/dataloaders
     if args.dataset == 'quantum':
         if nn_type == 'lstm':
-            test_dataset = MachineParameterDataset(
-                mmap_location="./process_parameters/test_data_quantum_subset.mmap",
-                index_location="./process_parameters/test_data_index_map_subset.pkl",
+            test_dataset = MeltpoolDataset(
+                data_location="./process_parameters/test_data_quantum_subset.mmap",
                 target_latent_vectors_location="./process_parameters/test_latent_vectors.pt",
-                data_type='quantum'
+                index_location="./process_parameters/test_data_index_map_subset.pkl",
+                data_type='quantum',
+                merged=False
             )
-        elif nn_type == 'nn':
-            test_dataset = MergedMachineParameterDataset(
+        else:  # nn_type == 'nn':
+            test_dataset = MeltpoolDataset(
                 data_location="./process_parameters/test_data_quantum_subset7_50.npy",
-                index_location="./process_parameters/test_data_index_map_subset.pkl",
                 target_latent_vectors_location="./process_parameters/test_latent_vectors.pt",
-                num_parameters=num_parameters
+                index_location="./process_parameters/test_data_index_map_subset.pkl",
+                data_type='quantum',
+                merged=True
             )
     else:  # Classical
-        test_dataset = MachineParameterDataset(
-            mmap_location="./process_parameters/test_data.mmap",
-            index_location="./process_parameters/test_data_index_map.pkl",
+        test_dataset = MeltpoolDataset(
+            data_location="./process_parameters/test_data.mmap",
             target_latent_vectors_location="./process_parameters/test_latent_vectors.pt",
+            index_location="./process_parameters/test_data_index_map.pkl",
             data_type='classical',
-            num_pps_to_use=num_pps,
             merged=True if nn_type == 'nn' else False
         )
     test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=True)
@@ -533,7 +449,7 @@ if __name__ == "__main__":
     # Load the trained model for evaluation
     load_model(model, best_model_path)
     # Test the model
-    test_LSTM(model, criterion, test_loader)
+    test_network(model, criterion, test_loader)
 
     if args.show_decoded:
         # Load the pre-trained decoder
