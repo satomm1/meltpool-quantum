@@ -4,6 +4,7 @@ from sklearn.cluster import KMeans
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
+import tqdm
 
 import os
 import time
@@ -158,7 +159,7 @@ class ClusterEncoder:
         self.num_blocks = num_blocks
 
         # Preallocate array for encoded clusters
-        self.encoded_clusters = np.zeros((self.kmeans.n_clusters, self.num_qubits * 3), dtype=np.float32)
+        self.encoded_clusters = np.zeros((kmeans.n_clusters, self.num_qubits * 3), dtype=np.float32)
 
         # Get mean/std values for the process parameters
         self.mean_values = None
@@ -167,8 +168,10 @@ class ClusterEncoder:
 
         # Create the quantum enocder
         self.alpha = alpha
-        self.encoder = SimulatorProcessParameterEncoder(num_qubits=self.num_qubits, num_pps=self.num_pps,
-                                                        alpha=self.alpha, num_blocks=self.num_blocks)
+        self.encoder = SimulatorProcessParameterEncoder(num_qubits=self.num_qubits,
+                                                        num_pps=self.num_pps,
+                                                        alpha=self.alpha,
+                                                        num_blocks=self.num_blocks)
 
     def _load_mean_std_values(self):
         # Compute mean and std dev for each process parameter across all training files
@@ -190,16 +193,16 @@ class ClusterEncoder:
             None
         """
         i = 0
-        for cluster_center in self.cluster_centers:
+        for cluster_center in tqdm.tqdm(self.cluster_centers, desc="Encoding cluster centers"):
             # Normalize the data so can be used for quantum rotations
             for index, param in enumerate(PP_TO_USE):
                 mean = self.mean_values[param]
                 std = self.std_values[param]
                 cluster_center[index] = 2 * np.pi * np.tanh((cluster_center[index] - mean) / std / 3)  # 3-sigma normalization
 
-            cluster_center = cluster_center.values  # Convert to numpy array
+            # Perform the encoding and store the result
             result = self.encoder.run_circuit(cluster_center)
-            self.encoded_clusters[i, :] = result
+            self.encoded_clusters[i, :] = result[0]
             i += 1
 
         # Save the encoded clusters to a .npy file
@@ -222,6 +225,7 @@ if __name__ == "__main__":
     np.random.seed(169846)
 
     if args.kmeans:
+        print("Performing KMeans clustering of process parameters...")
         clusterer = ClusterParameters(xypt_directory, pp_directory)
         if os.path.exists(k_means_path):
             with open(k_means_path, 'rb') as f:
@@ -232,6 +236,7 @@ if __name__ == "__main__":
         clusterer.evaluate_clustering(kmeans)
 
     if args.encode:
+        print("Performing quantum encoding of cluster centers...")
         # quantum encode the cluster centers
         encoder = ClusterEncoder(k_means_path, num_blocks=1)
         encoder.encode_clusters()
