@@ -52,9 +52,32 @@ Make sure you have saved your IBM Quantum account credentials first!
 
 `encoder.py`:
 - Implements quantum encoding for LPBF process parameters (using Qiskit).
-- Exposes a `SimulatorProcessParameterEncoder` class that encodes process parameters with a simulator
-- Exposes a `QuantumComputerProcessParameterEncoder` class that encodes process parameters and runs on real quantum hardware.
+- Exposes a `SimulatorProcessParameterEncoder` class that encodes process parameters with a 
+simulator
+- Exposes a `QuantumComputerProcessParameterEncoder` class that encodes process parameters and runs 
+on real quantum hardware.
 
+`encode_pps.py`:
+- Encode process parameters using the quantum simulator and saves the encoded data to a file.
+
+`k_means.py`:
+- Implements a simple k-means clustering algorithm to cluster the classical process parameters
+- Finds the cluster centers and encodes these using the quantum encoder
+- Creates a map that maps process parameters to their corresponding cluster centers and quantum 
+encodings
+
+`torch_meltpool_datasets.py`:
+- Defines the PyTorch datasets for melt pool prediction, which can be used for training machine 
+learning models.
+
+`meltpool_predictor.py`:
+- Implements a simple machine learning model that takes quantum encoded process parameters as input
+and predicts melt pool shapes.
+- Can use LSTM or Fully Connected layers.
+- Can also use classical encoded process parameters for comparison.
+
+`utils.py`:
+- Contains utility functions for data loading, preprocessing, and visualization.
 
 
 ## Melt Pool Prediction
