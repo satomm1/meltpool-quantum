@@ -141,9 +141,8 @@ class KMeansMeltpoolDataset(Dataset):
             cluster_map_location: The file path to the cluster map (used to map from sample index to
             cluster center index)
         """
-        # Load the encoded clusters using pickle
-        with open(encoded_clusters_location, "rb") as f:
-            self.encoded_clusters = pickle.load(f)
+        # Load the encoded clusters using numpy
+        self.encoded_clusters = np.load(encoded_clusters_location)
 
         # Load the index_location with pickle
         with open(index_location, "rb") as f:
@@ -175,10 +174,32 @@ class KMeansMeltpoolDataset(Dataset):
         Args:
             idx: The index of the sample to retrieve
         """
-        cluster_index = self.cluster_map[idx]  # Get the cluster index for the given sample index
-        pp = self.encoded_clusters[cluster_index]  # Get the encoded cluster center for the cluster index
+        # Get the cluster indices corresponding to the given sample index from the cluster_map
+        cluster_indices = self.cluster_map[50*idx:50*(idx+1)]
+        pp = self.encoded_clusters[cluster_indices]  # Get the encoded cluster center for the cluster index
         target_latent_vector_index = self.index_map[idx]  # Get the latent vector index for the given sample index
         target = self.target_latent_vectors[target_latent_vector_index]  # Get the target latent vector
 
         pp = torch.tensor(pp, dtype=torch.float32)  # Convert to torch tensors
         return pp, target
+
+
+if __name__ == "__main__":
+
+    # Test the k-manes dataset
+    dataset = KMeansMeltpoolDataset(
+        encoded_clusters_location="process_parameters/encoded_clusters_iso10.npy",
+        target_latent_vectors_location="process_parameters/test_latent_vectors.pt",
+        index_location="process_parameters/test_data_index_map_subset.pkl",
+        cluster_map_location="process_parameters/test_cluster_mapping.txt"
+    )
+
+    dataset_iter = iter(dataset)
+
+    for i in range(5):
+        pp, target = next(dataset_iter)
+        print(f"Sample {i}:")
+        print(f"Input features (encoded cluster center): {pp}")
+        print(f"PP shape: {pp.shape}")
+        print(f"Target latent vector: {target}")
+        print()
