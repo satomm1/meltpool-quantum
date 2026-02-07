@@ -68,7 +68,7 @@ class EncodePPs:
         self.train_file = os.path.join(self.data_processed_directory, "train_indices_subset.txt")
         self.val_file = os.path.join(self.data_processed_directory, "val_indices_subset.txt")
         self.test_file = os.path.join(self.data_processed_directory, "test_indices_subset.txt")
-        self._get_subsets_of_data(percent=0.75, add_more=add_more)
+        self._get_subsets_of_data(percent=1, add_more=add_more)
 
         # Size of dataset = number of rows in the files
         self.train_size = sum(1 for _ in open(self.train_file))
@@ -156,6 +156,8 @@ class EncodePPs:
         available_lines = [line for line in lines if line.strip() not in already_selected]
         # remove layer 1 lines as an option
         available_lines = [line for line in available_lines if not line.startswith('1,')]
+        if additional_size > len(available_lines):
+            additional_size = len(available_lines)  # Can't add more than available
         new_selected_lines = np.random.choice(available_lines, size=additional_size, replace=False)
         new_selected_lines = sorted(new_selected_lines, key=lambda x: (int(x.split(',')[0]), int(x.split(',')[1])))  # Sort the lines
         with open(subset_file, 'a') as f:
