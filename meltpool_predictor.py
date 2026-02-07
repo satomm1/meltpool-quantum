@@ -284,6 +284,7 @@ if __name__ == "__main__":
     parser.add_argument('--lr', type=float, default=0.001, help='Learning rate for the optimizer')
     parser.add_argument('--hidden_dim', type=int, default=256, help='Hidden dimension size for LSTM layers')
     parser.add_argument('--resume', action='store_true', help='If set, resume training from the last checkpoint')
+    parser.add_argument('--kmeans', action='store_true', help='If set, use k-means clustered inputs instead of raw process parameters')
     parser.add_argument('--test_only', action='store_true', help='If set, only run the test phase using a pre-trained model')
     parser.add_argument('--show_decoded', action='store_true', help='If set, display reconstructed meltpool images after testing')
     args = parser.parse_args()
@@ -349,20 +350,34 @@ if __name__ == "__main__":
 
             if nn_type == 'lstm':
                 # Create datasets and dataloaders
-                train_dataset = MeltpoolDataset(
-                    data_location="./process_parameters/train_data_quantum_subset_all.mmap",
-                    target_latent_vectors_location="./process_parameters/train_latent_vectors.pt",
-                    index_location="./process_parameters/train_data_index_map_subset.pkl",
-                    data_type='quantum',
-                    merged=False
-                )
-                val_dataset = MeltpoolDataset(
-                    data_location="./process_parameters/val_data_quantum_subset.mmap",
-                    target_latent_vectors_location="./process_parameters/val_latent_vectors.pt",
-                    index_location="./process_parameters/val_data_index_map_subset.pkl",
-                    data_type='quantum',
-                    merged=False
-                )
+                if args.kmeans:
+                    train_dataset = KMeansMeltpoolDataset(
+                        encoded_clusters_location="process_parameters/encoded_clusters_iso10.npy",
+                        target_latent_vectors_location="process_parameters/train_latent_vectors.pt",
+                        index_location="process_parameters/train_data_index_map_subset.pkl",
+                        cluster_map_location="process_parameters/train_cluster_mapping.txt"
+                    )
+                    val_dataset = KMeansMeltpoolDataset(
+                        encoded_clusters_location="process_parameters/encoded_clusters_iso10.npy",
+                        target_latent_vectors_location="process_parameters/val_latent_vectors.pt",
+                        index_location="process_parameters/val_data_index_map_subset.pkl",
+                        cluster_map_location="process_parameters/val_cluster_mapping.txt"
+                    )
+                else:
+                    train_dataset = MeltpoolDataset(
+                        data_location="./process_parameters/train_data_quantum_subset_all.mmap",
+                        target_latent_vectors_location="./process_parameters/train_latent_vectors.pt",
+                        index_location="./process_parameters/train_data_index_map_subset.pkl",
+                        data_type='quantum',
+                        merged=False
+                    )
+                    val_dataset = MeltpoolDataset(
+                        data_location="./process_parameters/val_data_quantum_subset.mmap",
+                        target_latent_vectors_location="./process_parameters/val_latent_vectors.pt",
+                        index_location="./process_parameters/val_data_index_map_subset.pkl",
+                        data_type='quantum',
+                        merged=False
+                    )
             elif nn_type == 'nn':
                 # Create datasets and dataloaders for the NN model
                 # (This dataset has only one row per sample since NN doesn't use sequences)
@@ -421,13 +436,21 @@ if __name__ == "__main__":
     # Get test dataset/dataloaders
     if args.dataset == 'quantum':
         if nn_type == 'lstm':
-            test_dataset = MeltpoolDataset(
-                data_location="./process_parameters/test_data_quantum_subset.mmap",
-                target_latent_vectors_location="./process_parameters/test_latent_vectors.pt",
-                index_location="./process_parameters/test_data_index_map_subset.pkl",
-                data_type='quantum',
-                merged=False
-            )
+            if args.kmeans:
+                test_dataset = KMeansMeltpoolDataset(
+                    encoded_clusters_location="process_parameters/encoded_clusters_iso10.npy",
+                    target_latent_vectors_location="process_parameters/test_latent_vectors.pt",
+                    index_location="process_parameters/test_data_index_map_subset.pkl",
+                    cluster_map_location="process_parameters/test_cluster_mapping.txt"
+                )
+            else:
+                test_dataset = MeltpoolDataset(
+                    data_location="./process_parameters/test_data_quantum_subset.mmap",
+                    target_latent_vectors_location="./process_parameters/test_latent_vectors.pt",
+                    index_location="./process_parameters/test_data_index_map_subset.pkl",
+                    data_type='quantum',
+                    merged=False
+                )
         else:  # nn_type == 'nn':
             test_dataset = MeltpoolDataset(
                 data_location="./process_parameters/test_data_quantum_subset7_50.npy",
