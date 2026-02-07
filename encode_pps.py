@@ -27,7 +27,7 @@ class EncodePPs:
         self.num_blocks = num_blocks
         self.resume = resume
 
-        self.array_name = f"subset{'iso' if isotropic else ''}{num_pps}_{'50' if merge else ''}"
+        self.array_name = f"subset{'iso' if isotropic else ''}{num_pps}{'_50' if merge else ''}"
 
         self.num_pps = num_pps
         if self.num_pps == 7:
@@ -562,7 +562,8 @@ class EncodePPs:
         with open(file, 'r') as f_subset:
             subset_lines = f_subset.readlines()
 
-        full_map_file = os.path.join(self.data_processed_directory, f"{set}_data_index_map.pkl")
+        full_map_file = os.path.join(self.data_processed_directory, f"{set}_data_index_map_"
+                                                                    f"{self.array_name}.pkl")
         with open(full_map_file, 'rb') as f_full:
             full_map = pickle.load(f_full)
 
@@ -804,7 +805,8 @@ if __name__ == "__main__":
                               alpha=args.alpha, xypt_directory=xypt_directory)
 
     print("evaluating train")
-    random_indices = [439, 10000, 20000, 40000, 160000, 165376, 165377, 165378, 250000, 300000, 379700, 379800, 450000, 550000, 620165]
+    random_indices = [439, 10000, 20000, 40000, 160000, 165376, 165377, 165378, 250000, 300000,
+                      379700, 379800, 450000, 550000, 620165, 700000, 800000, 825237]
     for idx in random_indices:
         verifier.verify_encoding(idx, set='train')
 
