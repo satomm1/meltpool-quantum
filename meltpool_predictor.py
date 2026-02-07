@@ -354,13 +354,13 @@ if __name__ == "__main__":
                     train_dataset = KMeansMeltpoolDataset(
                         encoded_clusters_location="process_parameters/encoded_clusters_iso10.npy",
                         target_latent_vectors_location="process_parameters/train_latent_vectors.pt",
-                        index_location="process_parameters/train_data_index_map_subset.pkl",
+                        index_location="process_parameters/train_data_index_map.pkl",
                         cluster_map_location="process_parameters/train_cluster_mapping.txt"
                     )
                     val_dataset = KMeansMeltpoolDataset(
                         encoded_clusters_location="process_parameters/encoded_clusters_iso10.npy",
                         target_latent_vectors_location="process_parameters/val_latent_vectors.pt",
-                        index_location="process_parameters/val_data_index_map_subset.pkl",
+                        index_location="process_parameters/val_data_index_map.pkl",
                         cluster_map_location="process_parameters/val_cluster_mapping.txt"
                     )
                 else:
@@ -440,7 +440,7 @@ if __name__ == "__main__":
                 test_dataset = KMeansMeltpoolDataset(
                     encoded_clusters_location="process_parameters/encoded_clusters_iso10.npy",
                     target_latent_vectors_location="process_parameters/test_latent_vectors.pt",
-                    index_location="process_parameters/test_data_index_map_subset.pkl",
+                    index_location="process_parameters/test_data_index_map.pkl",
                     cluster_map_location="process_parameters/test_cluster_mapping.txt"
                 )
             else:

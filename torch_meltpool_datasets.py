@@ -177,8 +177,7 @@ class KMeansMeltpoolDataset(Dataset):
         # Get the cluster indices corresponding to the given sample index from the cluster_map
         cluster_indices = self.cluster_map[50*idx:50*(idx+1)]
         pp = self.encoded_clusters[cluster_indices]  # Get the encoded cluster center for the cluster index
-        target_latent_vector_index = self.index_map[idx]  # Get the latent vector index for the given sample index
-        target = self.target_latent_vectors[target_latent_vector_index]  # Get the target latent vector
+        target = self.target_latent_vectors[idx]  # Get the target latent vector
 
         pp = torch.tensor(pp, dtype=torch.float32)  # Convert to torch tensors
         return pp, target
@@ -190,7 +189,7 @@ if __name__ == "__main__":
     dataset = KMeansMeltpoolDataset(
         encoded_clusters_location="process_parameters/encoded_clusters_iso10.npy",
         target_latent_vectors_location="process_parameters/test_latent_vectors.pt",
-        index_location="process_parameters/test_data_index_map_subset.pkl",
+        index_location="process_parameters/test_data_index_map.pkl",
         cluster_map_location="process_parameters/test_cluster_mapping.txt"
     )
 
