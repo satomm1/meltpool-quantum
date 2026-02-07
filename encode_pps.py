@@ -27,7 +27,7 @@ class EncodePPs:
         self.num_blocks = num_blocks
         self.resume = resume
 
-        self.array_name = f"subset{'iso' if isotropic else ''}{num_pps}pps_{'50' if merge else ''}"
+        self.array_name = f"subset{'iso' if isotropic else ''}{num_pps}_{'50' if merge else ''}"
 
         self.num_pps = num_pps
         if self.num_pps == 7:
@@ -48,11 +48,13 @@ class EncodePPs:
         self.xypt_files = [f for f in os.listdir(self.xypt_directory) if f.endswith('.csv')]
         self.num_xypt_files = len(self.xypt_files)
 
-        self.num_qubits = get_number_of_qubits(num_pps, isotropic)
+        self.num_qubits = get_number_of_qubits(self.num_pps, isotropic)
         print(f"Encodings for {self.array_name} uses {self.num_qubits} qubits.")
         self.encoding_size = int(self.num_qubits * 3)  # 3 for X/Y/Z observables/qubit
-        self.encoder = SimulatorProcessParameterEncoder(num_qubits=self.num_qubits, num_pps=num_pps, alpha=alpha,
-                                                        num_blocks=num_blocks, isotropic=isotropic, merge=merge,
+        self.encoder = SimulatorProcessParameterEncoder(num_qubits=self.num_qubits,
+                                                        num_pps=self.num_pps, alpha=alpha,
+                                                        num_blocks=num_blocks, isotropic=isotropic,
+                                                        merge=merge,
                                                         processed_data_directory=data_processed_directory
                                                         )
 
@@ -603,7 +605,7 @@ class EncoderVerifier:
         self.merge = merge
         self.num_blocks = num_blocks
 
-        self.array_name = f"subset{'iso' if isotropic else ''}{num_pps}pps_{'50' if merge else ''}"
+        self.array_name = f"subset{'iso' if isotropic else ''}{num_pps}_{'50' if merge else ''}"
 
         self.data_processed_directory = data_processed_directory
         self.xypt_directory = xypt_directory
@@ -619,9 +621,11 @@ class EncoderVerifier:
         if self.merge:
             self.num_pps *= 50  # Since merging 50 rows of data into one
 
-        self.num_qubits = get_number_of_qubits(num_pps, isotropic)
-        self.encoder = SimulatorProcessParameterEncoder(num_qubits=self.num_qubits, num_pps=num_pps, alpha=alpha,
-                                                        num_blocks=num_blocks, isotropic=isotropic, merge=merge,
+        self.num_qubits = get_number_of_qubits(self.num_pps, isotropic)
+        self.encoder = SimulatorProcessParameterEncoder(num_qubits=self.num_qubits,
+                                                        num_pps=self.num_pps, alpha=alpha,
+                                                        num_blocks=num_blocks, isotropic=isotropic,
+                                                        merge=merge,
                                                         processed_data_directory=data_processed_directory
                                                         )
         # Subset indices
@@ -714,10 +718,8 @@ class EncoderVerifier:
         data, triggered_indexes = compute_all_pp(data)
         idx = triggered_indexes[image_num]
 
-        if self.merge: # data merged into single row
-            row_data = data.iloc[idx]
-        else: # data not merged, so get the 50 rows of data that were encoded together
-            row_data = data.iloc[max(0, idx - 49):idx + 1]
+        row_data = data.iloc[max(0, idx - 49):idx + 1]
+        row_data = row_data[self.pps_to_use]
 
         # Normalize the data
         for param in self.pps_to_use:
