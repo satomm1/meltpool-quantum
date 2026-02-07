@@ -562,8 +562,7 @@ class EncodePPs:
         with open(file, 'r') as f_subset:
             subset_lines = f_subset.readlines()
 
-        full_map_file = os.path.join(self.data_processed_directory, f"{set}_data_index_map_"
-                                                                    f"{self.array_name}.pkl")
+        full_map_file = os.path.join(self.data_processed_directory, f"{set}_data_index_map.pkl")
         with open(full_map_file, 'rb') as f_full:
             full_map = pickle.load(f_full)
 
