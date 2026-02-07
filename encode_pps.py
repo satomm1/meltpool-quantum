@@ -607,7 +607,7 @@ class EncoderVerifier:
         self.merge = merge
         self.num_blocks = num_blocks
 
-        self.array_name = f"subset{'iso' if isotropic else ''}{num_pps}_{'50' if merge else ''}"
+        self.array_name = f"subset{'iso' if isotropic else ''}{num_pps}{'_50' if merge else ''}"
 
         self.data_processed_directory = data_processed_directory
         self.xypt_directory = xypt_directory
