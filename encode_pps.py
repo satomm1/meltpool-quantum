@@ -781,7 +781,7 @@ if __name__ == "__main__":
     parser.add_argument('--encode', action='store_true', help='Whether to perform the encoding (if False, will just prepare the files and arrays)')
     args = parser.parse_args()
 
-    if parser.xypt_eil:
+    if args.xypt_eil:
         xypt_directory = "../85196AB9232E7202E053245706813DFA2044/Build Command Data/XYPT Commands/"
     else:
         xypt_directory = "./process_parameters/XYPT_commands/"
