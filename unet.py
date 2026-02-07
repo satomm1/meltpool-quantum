@@ -8,61 +8,13 @@ from torch.utils.tensorboard import SummaryWriter
 import matplotlib.pyplot as plt
 import os
 
-from predictor import MeltpoolDataset
-from train import NetworkTrainer
-from utils import save_model, load_model
+from utils import save_model, load_model, DoubleConv, Down, Up
 from datasets import MeltpoolDataset2
 
 import time
 import tqdm
 
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-
-class DoubleConv(nn.Module):
-    def __init__(self, in_channels, out_channels):
-        super().__init__()
-        self.conv = nn.Sequential(
-            nn.Conv2d(in_channels, out_channels, kernel_size=3, padding=1),
-            nn.BatchNorm2d(out_channels),
-            nn.ReLU(inplace=True),
-            nn.Conv2d(out_channels, out_channels, kernel_size=3, padding=1),
-            nn.BatchNorm2d(out_channels),
-            nn.ReLU(inplace=True)
-        )
-
-    def forward(self, x):
-        return self.conv(x)
-
-class Down(nn.Module):
-    def __init__(self, in_channels, out_channels):
-        super().__init__()
-        self.block = nn.Sequential(
-            DoubleConv(in_channels, out_channels),
-            nn.MaxPool2d(2)
-        )
-
-    def forward(self, x):
-        return self.block(x)
-
-class Up(nn.Module):
-    def __init__(self, in_channels, out_channels):
-        super().__init__()
-        self.up = nn.ConvTranspose2d(
-            in_channels, out_channels, kernel_size=2, stride=2
-        )
-        self.conv = DoubleConv(in_channels, out_channels)
-
-    def forward(self, x1, x2):
-        x1 = self.up(x1)
-
-        # Pad if needed (for odd-sized inputs)
-        diffY = x2.size()[2] - x1.size()[2]
-        diffX = x2.size()[3] - x1.size()[3]
-        x1 = F.pad(x1, [diffX // 2, diffX - diffX // 2,
-                        diffY // 2, diffY - diffY // 2])
-
-        x = torch.cat([x2, x1], dim=1)
-        return self.conv(x)
 
 class UNet(nn.Module):
     def __init__(self, in_channels=3, num_classes=1):
