@@ -418,6 +418,20 @@ class EncodePPs:
                 # Encode each row in the quantum circuit and store the results in the memmap
                 quantum_row_data = np.zeros((row_data.shape[0], self.num_qubits * 3))
                 for i, row in enumerate(row_data):
+                    # Use a small lookback to find identical previous rows and reuse their quantum result
+                    max_lookback = 25
+                    found = False
+                    for offset in range(1, max_lookback + 1):
+                        prev_idx = i - offset
+                        if prev_idx < 0:
+                            break
+                        if np.array_equal(row, row_data[prev_idx]):
+                            quantum_row_data[i] = quantum_row_data[prev_idx]
+                            found = True
+                            break
+                    if found:
+                        continue
+
                     pp_values = row.tolist()
                     result = self.encoder.run_circuit(pp_values)
                     quantum_row_data[i] = result[0]
