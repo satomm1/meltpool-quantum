@@ -16,8 +16,6 @@ class EncodePPs:
     the encoded data for later use in the machine learning pipeline.
     """
 
-    def __init__(self, num_pps, isotropic=True, merge=False, num_blocks=1, alpha=1.0, seed=42, resume=True,
-                 add_more=False,
     def __init__(self, num_pps, isotropic=True, merge=False, num_blocks=1, alpha=1.0, seed=42,
                  resume=True, subset_percent=0.2, add_more=False,
                  data_processed_directory="./process_parameters/",
@@ -69,9 +67,9 @@ class EncodePPs:
         # Subset files for training on a smaller dataset (e.g., for testing purposes or to speed up training)
         self.train_file = os.path.join(self.data_processed_directory, f"train_indices_"
                                                                       f"{self.array_name}.txt")
-        self.val_file = os.path.join(self.data_processed_directory, f"val_indices_subset_"
+        self.val_file = os.path.join(self.data_processed_directory, f"val_indices_"
                                                                     f"{self.array_name}.txt")
-        self.test_file = os.path.join(self.data_processed_directory, f"test_indices_subset_"
+        self.test_file = os.path.join(self.data_processed_directory, f"test_indices_"
                                                                      f"{self.array_name}.txt")
 
         if subset_percent > 1.0 or subset_percent <= 0.0:
