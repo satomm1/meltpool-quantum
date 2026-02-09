@@ -715,8 +715,8 @@ class EncoderVerifier:
             raise ValueError("Layer 1 and 5 do not have process parameter data.")
 
         # Load the process parameter data for this layer
-        pp_file = os.path.join(self.xypt_directory, f"/T500_3D_Scan_Strategies_fused_layer"
-                                                    f"{layer_num:04d}.csv")
+        pp_file = os.path.join(self.xypt_directory,
+                               f"T500_3D_Scan_Strategies_fused_layer{layer_num:04d}.csv")
         data = pd.read_csv(pp_file, names=['X', 'Y', 'P', 'T'])
         data, triggered_indexes = compute_all_pp(data)
         idx = triggered_indexes[image_num]
