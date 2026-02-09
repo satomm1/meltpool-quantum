@@ -689,11 +689,11 @@ class EncoderVerifier:
             self.val_array = np.memmap(filename=val_file,
                                         mode='r',
                                         dtype='float32',
-                                        shape=(self.train_size * 50, self.num_qubits*3))
+                                       shape=(self.val_size * 50, self.num_qubits * 3))
             self.test_array = np.memmap(filename=test_file,
                                         mode='r',
                                         dtype='float32',
-                                        shape=(self.train_size * 50, self.num_qubits*3))
+                                        shape=(self.test_size * 50, self.num_qubits * 3))
 
     def verify_encoding(self, training_number: int, set: str) -> bool:
         """
