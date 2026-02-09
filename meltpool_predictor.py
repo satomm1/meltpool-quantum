@@ -367,14 +367,14 @@ if __name__ == "__main__":
                     train_dataset = MeltpoolDataset(
                         data_location="./process_parameters/train_data_quantum_subsetiso10.mmap",
                         target_latent_vectors_location="./process_parameters/train_latent_vectors.pt",
-                        index_location="./process_parameters/train_data_index_map_subset.pkl",
+                        index_location="./process_parameters/train_data_index_map_subsetiso10.pkl",
                         data_type='quantum',
                         merged=False
                     )
                     val_dataset = MeltpoolDataset(
                         data_location="./process_parameters/val_data_quantum_subsetiso10.mmap",
                         target_latent_vectors_location="./process_parameters/val_latent_vectors.pt",
-                        index_location="./process_parameters/val_data_index_map_subset.pkl",
+                        index_location="./process_parameters/val_data_index_map_subsetiso10.pkl",
                         data_type='quantum',
                         merged=False
                     )
@@ -447,7 +447,7 @@ if __name__ == "__main__":
                 test_dataset = MeltpoolDataset(
                     data_location="./process_parameters/test_data_quantum_subsetiso10.mmap",
                     target_latent_vectors_location="./process_parameters/test_latent_vectors.pt",
-                    index_location="./process_parameters/test_data_index_map_subset.pkl",
+                    index_location="./process_parameters/test_data_index_map_subsetiso10.pkl",
                     data_type='quantum',
                     merged=False
                 )
