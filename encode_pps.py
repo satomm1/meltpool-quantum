@@ -18,6 +18,8 @@ class EncodePPs:
 
     def __init__(self, num_pps, isotropic=True, merge=False, num_blocks=1, alpha=1.0, seed=42, resume=True,
                  add_more=False,
+    def __init__(self, num_pps, isotropic=True, merge=False, num_blocks=1, alpha=1.0, seed=42,
+                 resume=True, subset_percent=0.2, add_more=False,
                  data_processed_directory="./process_parameters/",
                  xypt_directory="./process_parameters/XYPT_commands/"):
         np.random.seed(seed)
@@ -68,7 +70,10 @@ class EncodePPs:
         self.train_file = os.path.join(self.data_processed_directory, "train_indices_subset.txt")
         self.val_file = os.path.join(self.data_processed_directory, "val_indices_subset.txt")
         self.test_file = os.path.join(self.data_processed_directory, "test_indices_subset.txt")
-        self._get_subsets_of_data(percent=1, add_more=add_more)
+
+        if subset_percent > 1.0 or subset_percent <= 0.0:
+            raise ValueError("subset_percent must be a float between 0 and 1.")
+        self._get_subsets_of_data(percent=subset_percent, add_more=add_more)
 
         # Size of dataset = number of rows in the files
         self.train_size = sum(1 for _ in open(self.train_file))
@@ -775,12 +780,15 @@ class EncoderVerifier:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description='Encode process parameters using a Quantum Circuit.')
-    parser.add_argument('--num_pps', type=int, default=10, help='Number of process parameters to use (7 or 10)')
+    parser.add_argument('--num_pps', type=int, default=10,
+                        help='Number of process parameters to use (7 or 10)')
     parser.add_argument('--isotropic', action='store_true', help='Whether to use isotropic encoding (default: False)')
     parser.add_argument('--merge', action='store_true', help='Whether to merge 50 rows of data into one encoding (default: False)')
     parser.add_argument('--num_blocks', type=int, default=1, help='Number of blocks to use in the quantum circuit (default: 1)')
     parser.add_argument('--alpha', type=float, default=1.0, help='Alpha parameter for the quantum encoder (default: 1.0)')
     parser.add_argument('--seed', type=int, default=42, help='Random seed for reproducibility (default: 42)')
+    parser.add_argument('--subset_percent', type=float, default=0.2,
+                        help='Subset percentage (''default: 0.2)')
     parser.add_argument('--add_more', action='store_true', help='Whether to add more data to existing subset files (default: False)')
     parser.add_argument('--xypt_eil', action='store_true', help='Whether to use xypt directory on eil machine (default: False)')
     parser.add_argument('--encode', action='store_true', help='Whether to perform the encoding (if False, will just prepare the files and arrays)')
@@ -793,7 +801,8 @@ if __name__ == "__main__":
 
     # Create the encoder object, which will handle loading/creating the arrays and files as well as the encoding process
     pp_encoder = EncodePPs(num_pps=args.num_pps, isotropic=args.isotropic, merge=args.merge, num_blocks=args.num_blocks,
-                           alpha=args.alpha, seed=args.seed, add_more=args.add_more, xypt_directory=xypt_directory)
+                           alpha=args.alpha, seed=args.seed, subset_percent=args.subset_percent,
+                           add_more=args.add_more, xypt_directory=xypt_directory)
 
     if args.encode:
         # Perform the encoding and save the results to the appropriate arrays/memmaps and files
