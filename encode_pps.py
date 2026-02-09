@@ -67,9 +67,12 @@ class EncodePPs:
         self.full_test_file = os.path.join(self.data_processed_directory, "test_indices.txt")
 
         # Subset files for training on a smaller dataset (e.g., for testing purposes or to speed up training)
-        self.train_file = os.path.join(self.data_processed_directory, "train_indices_subset.txt")
-        self.val_file = os.path.join(self.data_processed_directory, "val_indices_subset.txt")
-        self.test_file = os.path.join(self.data_processed_directory, "test_indices_subset.txt")
+        self.train_file = os.path.join(self.data_processed_directory, f"train_indices_"
+                                                                      f"{self.array_name}.txt")
+        self.val_file = os.path.join(self.data_processed_directory, f"val_indices_subset_"
+                                                                    f"{self.array_name}.txt")
+        self.test_file = os.path.join(self.data_processed_directory, f"test_indices_subset_"
+                                                                     f"{self.array_name}.txt")
 
         if subset_percent > 1.0 or subset_percent <= 0.0:
             raise ValueError("subset_percent must be a float between 0 and 1.")
@@ -636,9 +639,12 @@ class EncoderVerifier:
                                                         processed_data_directory=data_processed_directory
                                                         )
         # Subset indices
-        self.train_file = os.path.join(self.data_processed_directory, "train_indices_subset.txt")
-        self.val_file = os.path.join(self.data_processed_directory, "val_indices_subset.txt")
-        self.test_file = os.path.join(self.data_processed_directory, "test_indices_subset.txt")
+        self.train_file = os.path.join(self.data_processed_directory, f"train_indices_"
+                                                                      f"{self.array_name}.txt")
+        self.val_file = os.path.join(self.data_processed_directory, f"val_indices_"
+                                                                    f"{self.array_name}.txt")
+        self.test_file = os.path.join(self.data_processed_directory, f"test_indices_"
+                                                                     f"{self.array_name}.txt")
         # Size of dataset = number of rows in the files
         self.train_size = sum(1 for _ in open(self.train_file))
         self.val_size = sum(1 for _ in open(self.val_file))
