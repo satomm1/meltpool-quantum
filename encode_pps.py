@@ -707,18 +707,22 @@ class EncoderVerifier:
             True if the encoding is correct, False otherwise (bool)
         """
         # Extract the layer num and image number
-        if set == 'train':
-            with open(self.train_file, 'r') as f:
-                lines = f.readlines()
-                line = lines[training_number].strip()
-        elif set == 'val':
-            with open(self.val_file, 'r') as f:
-                lines = f.readlines()
-                line = lines[training_number].strip()
-        else:  # test
-            with open(self.test_file, 'r') as f:
-                lines = f.readlines()
-                line = lines[training_number].strip()
+        try:
+            if set == 'train':
+                with open(self.train_file, 'r') as f:
+                    lines = f.readlines()
+                    line = lines[training_number].strip()
+            elif set == 'val':
+                with open(self.val_file, 'r') as f:
+                    lines = f.readlines()
+                    line = lines[training_number].strip()
+            else:  # test
+                with open(self.test_file, 'r') as f:
+                    lines = f.readlines()
+                    line = lines[training_number].strip()
+        except IndexError:
+            print(f"Training Number {training_number} is out of bounds for {set} set.")
+            return False
         layer_num, image_num = map(int, line.split(','))
         if layer_num == 1 or layer_num == 5:
             raise ValueError("Layer 1 and 5 do not have process parameter data.")
@@ -778,8 +782,10 @@ class EncoderVerifier:
 
         if close:
             print(f"{set} sample {training_number} verified successfully.")
+            return True
         else:
             print(f"{set} sample {training_number} verification failed.")
+            return False
 
 
 if __name__ == "__main__":
