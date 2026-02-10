@@ -337,7 +337,7 @@ class EncodePPs:
         with open(os.path.join(self.data_processed_directory, 'pp_mean_std_values.pkl'), 'wb') as f:
             pickle.dump({'mean_values': self.mean_values, 'std_values': self.std_values}, f)
 
-    def encode_pps(self):
+    def encode_pps(self, set_to_encode=None):
         """
         Encode the given process parameter values into the quantum circuit and run it to get expectation values.
 
@@ -361,10 +361,15 @@ class EncodePPs:
                 'test_current_index': 0
             }
 
-        # Now process the train/val/test sets
-        self._process_set('train', status_data['train_lines_processed'], status_data['train_current_index'], status_data, status_file)
-        self._process_set('val', status_data['val_lines_processed'], status_data['val_current_index'], status_data, status_file)
-        self._process_set('test', status_data['test_lines_processed'], status_data['test_current_index'], status_data, status_file)
+        if set_to_encode is None:
+            set_to_encode = ['train', 'val', 'test']
+
+        for dataset in set_to_encode:
+            if dataset not in ['train', 'val', 'test']:
+                raise ValueError(
+                    "Invalid dataset specified. Choose from 'train', 'val', or 'test'.")
+            self._process_set(dataset, status_data[f'{dataset}_lines_processed'],
+                              status_data[f'{dataset}_current_index'], status_data, status_file)
 
         print("Processing complete.")
         print("\n\nFind the processed data in:", self.data_processed_directory)
@@ -488,31 +493,43 @@ class EncodePPs:
             array = self.test_array
         array[current_index:current_index + row_data.shape[0], :] = row_data
 
-    def _save_status_and_array(self, set, status_data, status_file):
+    def _save_status_and_array(self, dataset, status_data, status_file):
         """
         Save the current processing status and the current state of the array/memmap to disk.
 
         Args:
-            set: ['train', 'val', or 'test'] specifying which dataset's status and array to save (str)
+            dataset: ['train', 'val', or 'test'] specifying which dataset's status and array to save (str)
             status_data: dictionary containing the current processing status to save (dict)
             status_file: file name where the status_data will be saved (str)
         """
+        # Get updated version of status_file in case other sets are being processed concurrently
+        with open(status_file, 'rb') as f:
+            existing_status_data = pickle.load(f)
+        # Only update the other set's data, not the current set's data
+        other_sets = {'train', 'val', 'test'}.difference([dataset])
+        for other_set in other_sets:
+            status_data[f'{other_set}_lines_processed'] = existing_status_data.get(
+                f'{other_set}_lines_processed', 0)
+            status_data[f'{other_set}_current_index'] = existing_status_data.get(
+                f'{other_set}_current_index', 0)
+
         with open(status_file, 'wb') as status_file:
             pickle.dump(status_data, status_file)
 
         # Save the current state of the array/memmap as well
         if self.merge:
-            file_name = os.path.join(self.data_processed_directory, f'{set}_data_quantum_{self.array_name}.npy')
-            if set == 'train':
+            file_name = os.path.join(self.data_processed_directory,
+                                     f'{dataset}_data_quantum_{self.array_name}.npy')
+            if dataset == 'train':
                 np.save(file_name, self.train_array)
-            elif set == 'val':
+            elif dataset == 'val':
                 np.save(file_name, self.val_array)
             else:  # test
                 np.save(file_name, self.test_array)
         else:  # For memmaps, we can just flush to save the current state to disk
-            if set == 'train':
+            if dataset == 'train':
                 self.train_array.flush()
-            elif set == 'val':
+            elif dataset == 'val':
                 self.val_array.flush()
             else:  # test
                 self.test_array.flush()
@@ -816,6 +833,8 @@ if __name__ == "__main__":
     parser.add_argument('--add_more', action='store_true', help='Whether to add more data to existing subset files (default: False)')
     parser.add_argument('--xypt_eil', action='store_true', help='Whether to use xypt directory on eil machine (default: False)')
     parser.add_argument('--encode', action='store_true', help='Whether to perform the encoding (if False, will just prepare the files and arrays)')
+    parser.add_argument('--encoding_sets', nargs='+', default=['train', 'val', 'test'],
+                        help='Which sets to encode (default: all)')
     args = parser.parse_args()
 
     if args.xypt_eil:
@@ -830,7 +849,7 @@ if __name__ == "__main__":
 
     if args.encode:
         # Perform the encoding and save the results to the appropriate arrays/memmaps and files
-        pp_encoder.encode_pps()
+        pp_encoder.encode_pps(set_to_encode=args.encoding_sets)
 
     pp_encoder.create_subset_index_map()
 
