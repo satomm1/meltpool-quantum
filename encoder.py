@@ -1,5 +1,5 @@
 from qiskit.circuit import QuantumCircuit, Parameter, ParameterVector
-from qiskit_aer.primitives import EstimatorV2 as Estimator  # For the Simulator
+from qiskit_aer.primitives import EstimatorV2 as Estimator, SamplerV2 as SimSampler
 from qiskit.quantum_info import SparsePauliOp
 from qiskit_ibm_runtime import QiskitRuntimeService, SamplerV2 as Sampler
 from qiskit_ibm_runtime.options import TwirlingOptions, SamplerOptions
@@ -11,6 +11,7 @@ import numpy as np
 import os
 import pickle
 import json
+import time
 
 from utils import compute_expectation_value
 
@@ -19,12 +20,13 @@ class Encoder:
     Create a base encoder class that can be used to encode classical data into quantum states.
     This class will be inherited by specific encoding techniques using different techniques
     and different backends (i.e., simulators or real quantum devices). The base class will define
-    the interface for encoding data and will include common methods that can be used by all encoders.
+    the interface for encoding data and will include common methods that can be used by all
+    encoders.
     """
     def __init__(self, num_qubits):
         self.num_qubits = num_qubits
         self.circuit = QuantumCircuit(num_qubits)
-        self.bc = None  # Bound circuit for the parameterized gates (circuit after binding parameters)
+        self.bc = None  # Bound circuit (circuit after binding parameters to gates)
 
     def _create_circuit(self):
         """
@@ -64,13 +66,14 @@ class Encoder:
         if self.bc is not None:
             return self.bc
         else:
-            raise ValueError("The parameters have not been bound to the data values yet. Please call "
-                             "the encode method first.")
+            raise ValueError(
+                "The parameters have not been bound to the data values yet. Please call "
+                "the encode method first.")
 
     def display_circuit(self):
         """
-        Display the quantum circuit. If the circuit has been bound with parameters, display that version,
-        otherwise display the circuit with parameterized gates.
+        Display the quantum circuit. If the circuit has been bound with parameters, display that
+        version, otherwise display the circuit with parameterized gates.
         """
         if self.bc is not None:
             self.bc.draw('mpl').show()
@@ -80,15 +83,14 @@ class Encoder:
 
 class ProcessParameterEncoder(Encoder):
     """
-    A specific encoder that encodes classical data using parameterized quantum circuits. This encoder will use
-    parameterized gates to encode the data into the quantum circuit. This encoder is still agnostic to the
-    backend (simulator/real device) and can be used with any backend that supports parameterized circuits.
-    The actual simulator/real device functionality should be included in a separate class that inherits from
-    this encoder.
+    A specific encoder that encodes classical data using parameterized quantum circuits. This
+    encoder will use parameterized gates to encode the data into the quantum circuit. This
+    encoder is still agnostic to the backend (simulator/real device) and can be used with any
+    backend that supports parameterized circuits. The actual simulator/real device functionality
+    should be included in a separate class that inherits from this encoder.
     """
     def __init__(self, num_qubits, num_pps, num_blocks=1, alpha=1.0, isotropic=True, merge=False,
-                 processed_data_directory="process_parameters",
-                ):
+                 processed_data_directory="process_parameters"):
         super().__init__(num_qubits)
 
         # Parameters relevant for the circuit
@@ -116,10 +118,12 @@ class ProcessParameterEncoder(Encoder):
 
     def _create_parameters(self):
         """
-        Create the parameters for the parameterized gates based on the number of process parameters and qubits.
+        Create the parameters for the parameterized gates based on the number of process parameters
+        and qubits.
         """
         self.alpha_param = Parameter("alpha")  # Scaling factor
-        self.rotation_params = ParameterVector("pp", length=self.num_pps)  # Parameters for the rotations
+        self.rotation_params = ParameterVector("pp",
+                                               length=self.num_pps)  # Parameters for the rotations
 
     def _prepare_fiducial_state(self):
         """
@@ -127,7 +131,8 @@ class ProcessParameterEncoder(Encoder):
         These rotations put each qubit in a uniformly random state on the Bloch sphere
         """
         # First see if the fiducial states have been saved
-        fiducial_file = f"fiducial_angles_{'iso' if self.isotropic else ''}{self.num_pps}{'_50' if self.merge else ''}.pkl"
+        fiducial_file = (f"fiducial_angles_{'iso' if self.isotropic else ''}{self.num_pps}"
+                         f"{'_50' if self.merge else ''}.pkl")
         if os.path.exists(os.path.join(self.data_processed_directory, fiducial_file)):
             with open(os.path.join(self.data_processed_directory, fiducial_file), 'rb') as f:
                 angles_data = pickle.load(f)
@@ -170,66 +175,50 @@ class ProcessParameterEncoder(Encoder):
             while param_index < len(self.rotation_params):
                 # Iterate through the number of process parameters, only even indices first
                 for i in range(0, self.num_qubits, 2):
-                    if i+1 >= self.num_qubits:
-                        break
-
-                    if self.isotropic:
-                        param = self.rotation_params[param_index]
-                        self.circuit.rzz(self.alpha_param*param, i, i+1)
-                        self.circuit.ryy(self.alpha_param*param, i, i+1)
-                        self.circuit.rxx(self.alpha_param*param, i, i+1)
-                        param_index += 1
-                    else:
-                        # Anisotropic encoding: use different parameters for each rotation type
-                        param_rzz = self.rotation_params[param_index]
-                        if param_index + 1 < len(self.rotation_params):
-                            param_ryy = self.rotation_params[param_index + 1]
-                        else:
-                            param_ryy = 0.0  # Default value if not enough parameters
-                        if param_index + 2 < len(self.rotation_params):
-                            param_rxx = self.rotation_params[param_index + 2]
-                        else:
-                            param_rxx = 0.0  # Default value if not enough parameters
-                        self.circuit.rzz(self.alpha_param*param_rzz, i, i+1)
-                        self.circuit.ryy(self.alpha_param*param_ryy, i, i+1)
-                        self.circuit.rxx(self.alpha_param*param_rxx, i, i+1)
-                        param_index += 3
+                    param_index = self._add_circuit_gates(i, param_index)
 
                 # Now iterate through odd indices
                 for i in range(1, self.num_qubits, 2):
-                    if i+1 >= self.num_qubits:
-                        break
-
-                    if self.isotropic:
-                        param = self.rotation_params[param_index]
-                        self.circuit.rzz(self.alpha_param*param, i, i+1)
-                        self.circuit.ryy(self.alpha_param*param, i, i+1)
-                        self.circuit.rxx(self.alpha_param*param, i, i+1)
-                        param_index += 1
-                    else:
-                        # Anisotropic encoding: use different parameters for each rotation type
-                        param_rzz = self.rotation_params[param_index]
-                        if param_index +1 < len(self.rotation_params):
-                            param_ryy = self.rotation_params[param_index + 1]
-                        else:
-                            param_ryy = 0.0  # Default value if not enough parameters
-                        if param_index +2 < len(self.rotation_params):
-                            param_rxx = self.rotation_params[param_index + 2]
-                        else:
-                            param_rxx = 0.0  # Default value if not enough parameters
-                        self.circuit.rzz(self.alpha_param*param_rzz, i, i+1)
-                        self.circuit.ryy(self.alpha_param*param_ryy, i, i+1)
-                        self.circuit.rxx(self.alpha_param*param_rxx, i, i+1)
-                        param_index += 3
+                    param_index = self._add_circuit_gates(i, param_index)
 
             param_index = 0  # Reset for next block
+
+    def _add_circuit_gates(self, qubit_index, param_index):
+        if qubit_index + 1 >= self.num_qubits:
+            # Skip if we are at the last qubit and there is no adjacent qubit to apply gates with
+            return param_index
+
+        if self.isotropic:
+            param = self.rotation_params[param_index]
+            self.circuit.rzz(self.alpha_param * param, qubit_index, qubit_index + 1)
+            self.circuit.ryy(self.alpha_param * param, qubit_index, qubit_index + 1)
+            self.circuit.rxx(self.alpha_param * param, qubit_index, qubit_index + 1)
+            param_index += 1
+        else:
+            # Anisotropic encoding: use different parameters for each rotation type
+            param_rzz = self.rotation_params[param_index]
+            if param_index + 1 < len(self.rotation_params):
+                param_ryy = self.rotation_params[param_index + 1]
+            else:
+                param_ryy = 0.0  # Default value if not enough parameters
+            if param_index + 2 < len(self.rotation_params):
+                param_rxx = self.rotation_params[param_index + 2]
+            else:
+                param_rxx = 0.0  # Default value if not enough parameters
+            self.circuit.rzz(self.alpha_param * param_rzz, qubit_index, qubit_index + 1)
+            self.circuit.ryy(self.alpha_param * param_ryy, qubit_index, qubit_index + 1)
+            self.circuit.rxx(self.alpha_param * param_rxx, qubit_index, qubit_index + 1)
+            param_index += 3
+        return param_index
+
 
     def _get_observables(self):
         """
         Generates the list of observables (Pauli Operators) for each qubit. Order of observables is
         X1, Y1, Z1, X2, Y2, Z2, ..., Xn, Yn, Zn for n qubits.
         Returns:
-            observables: A list of SparsePauliOp objects representing the Pauli X, Y, Z operators for each qubit.
+            observables: A list of SparsePauliOp objects representing the Pauli X, Y, Z operators
+                        for each qubit.
         """
         observables = []
         for qubit in range(self.num_qubits):
@@ -243,31 +232,51 @@ class ProcessParameterEncoder(Encoder):
 
     def bind_parameters(self, parameters):
         """
-        Bind the parameters of the circuit to the given values. The parameters should be a list of values
-        that will be used to set the parameters of the gates. The alpha parameter should also be included
-        in the list of parameters, and it should be the first value in the list.
+        Bind the parameters of the circuit to the given values. The parameters should be a list of
+        values that will be used to set the parameters of the gates. The alpha parameter should
+        also be included in the list of parameters, and it should be the first value in the list.
         """
         if len(parameters) != len(self.rotation_params):
             raise ValueError("Parameters length must be equal to the number of rotation parameters")
-        param_dict = {self.rotation_params[i]: parameters[i] for i in range(len(self.rotation_params))}
-        param_dict[self.alpha_param] = self.alpha  # Set the alpha parameter to the value specified in the constructor
+        param_dict = {self.rotation_params[i]: parameters[i] for i in
+                      range(len(self.rotation_params))}
+        param_dict[
+            self.alpha_param] = self.alpha  # Set to the value specified in the constructor
         self.bc = self.circuit.assign_parameters(param_dict)
 
+    @staticmethod
+    def _reformat_parameters(parameters):
+        if not isinstance(parameters[0], list):
+            # If a single set of parameters is passed, convert it to a list of lists
+            parameters = [parameters]
+        return parameters
+
+    def _verify_param_length(self, param_set):
+        if len(param_set) != len(self.rotation_params):
+            raise ValueError(
+                f"Each set of parameters must have the same length as the number of rotation "
+                f"parameters in the circuit ({len(self.rotation_params)}).")
+
     def run_circuit(self, parameters):
-        return NotImplementedError("The run_circuit method should be implemented in a separate class that "
-                                   "inherits from this encoder and includes the functionality for running the "
-                                   "circuit on a specific backend (simulator or real device).")
+        return NotImplementedError(
+            "The run_circuit method should be implemented in a separate class that "
+            "inherits from this encoder and includes the functionality for running the "
+            "circuit on a specific backend (simulator or real device).")
+
 
 class SimulatorProcessParameterEncoder(ProcessParameterEncoder):
     """
     A specific encoder that encodes classical data using parameterized quantum circuits and includes
     the functionality for running the circuit on a simulator backend. This class inherits from the
-    ProcessParameterEncoder class and implements the run_circuit method to execute the circuit on a simulator.
+    ProcessParameterEncoder class and implements the run_circuit method to execute the circuit on a
+    simulator.
     """
+
     def __init__(self, num_qubits, num_pps, num_blocks=1, alpha=1.0, isotropic=True, merge=False,
                  processed_data_directory="process_parameters",
-                ):
-        super().__init__(num_qubits, num_pps, num_blocks, alpha, isotropic, merge, processed_data_directory)
+                 ):
+        super().__init__(num_qubits, num_pps, num_blocks, alpha, isotropic, merge,
+                         processed_data_directory)
         self.estimator = None
         self._set_up_simulator()
         self.observables = self._get_observables()
@@ -288,274 +297,129 @@ class SimulatorProcessParameterEncoder(ProcessParameterEncoder):
 
     def run_circuit(self, parameters):
         """
-        Run the circuit using the Estimator and for the given parameters, computes the expectation values
-        of the observables. The parameters should be a list of values that will be used to set the
-        rotation parameters of the gates.
+        Run the circuit using the Estimator and for the given parameters, computes the expectation
+        values of the observables. The parameters should be a list of values that will be used to
+        set the rotation parameters of the gates.
 
-        Multiple sets of parameters can be passed in a list of lists, where each inner list contains the
-        parameter values for a single data point to be encoded and run through the circuit. Returns the
-        quantum encoded state (expectation values of the observables) for each set of parameters in the list.
+        Multiple sets of parameters can be passed in a list of lists, where each inner list contains
+        the parameter values for a single data point to be encoded and run through the circuit.
+        Returns the quantum encoded state (expectation values of the observables) for each set of
+        parameters in the list.
         Args:
             parameters: A list of lists, where each inner list contains the parameter values for a
-            single data point to be encoded and run through the circuit. The length of each inner list
-            should be equal to the number of rotation parameters in the circuit.
+            single data point to be encoded and run through the circuit. The length of each inner
+            list should be equal to the number of rotation parameters in the circuit.
 
         Returns:
-            results: A list of lists, where each inner list contains the expectation values of the observables for
-            the corresponding set of parameters in the input list.
+            results: A list of lists, where each inner list contains the expectation values of
+                     the observables for the corresponding set of parameters in the input list.
         """
-        if not isinstance(parameters[0], list):
-            parameters = [parameters]  # If a single set of parameters is passed, convert it to a list of lists
+        parameters = self._reformat_parameters(parameters)
 
         results = []
+        t1 = time.time()
         for param_set in parameters:
             # First ensure the parameters are the correct length
-            if len(param_set) != len(self.rotation_params):
-                raise ValueError(f"Each set of parameters must have the same length as the number of rotation "
-                                 f"parameters in the circuit ({len(self.rotation_params)}).")
+            self._verify_param_length(param_set)
 
             self.bind_parameters(param_set)  # Bind the parameters to the circuit
-            bound_circuit = self.get_bound_circuit()  # Get the bound circuit with the parameters set
+            bound_circuit = self.get_bound_circuit()  # Get the bound circuit with parameters set
 
             # Compute the expectation values of the observables using the Estimator
             result = self.estimator.run([(bound_circuit, self.observables, [])]).result()
             results.append(result[0].data.evs)  # Append the expectation values to the results list
-
+            print(result[0].metadata['simulator_metadata']['time_taken_execute'])
+        t2 = time.time()
+        print("Total time: ", t2 - t1)
         return results
 
-class QuantumComputerProcessParameterEncoder(ProcessParameterEncoder):
-    """
-    A specific encoder that encodes classical data using parameterized quantum circuits and includes
-    the functionality for running the circuit on a real quantum device. This class inherits from the
-    ProcessParameterEncoder class and implements the run_circuit method to execute the circuit on a real device.
 
-    Because we are interested in noise from the Q.C., we use a sampler to achieve the raw counts
-    of different measurement outcomes, which can be used to compute the expectation values of the observables
+class SamplerProcessParameterEncoder(ProcessParameterEncoder):
     """
+    A shell class for the sampler based encoder. Serves as a base class for both simulator and
+    real quantum computer
+    """
+
     def __init__(self, num_qubits, num_pps, num_blocks=1, alpha=1.0, isotropic=True, merge=False,
                  processed_data_directory="process_parameters",
-                 save_directory="quantum_results",
-                 api_key_file="apikey.json",
-                 backend_name='ibm_torino',
-                 fake=True
-                ):
+                 ):
+        super().__init__(num_qubits, num_pps, num_blocks, alpha, isotropic, merge,
+                         processed_data_directory)
+        self.sampler = None
+
+    def _prepare_circuit_for_sampling(self, param_set):
+        self.bind_parameters(param_set)  # Bind the parameters to the circuit
+        bound_circuit = self.get_bound_circuit()  # Get the bound circuit with the parameters set
+
+        x_circuit = bound_circuit.copy()
+        y_circuit = bound_circuit.copy()
+        z_circuit = bound_circuit.copy()
+        for qubit in range(self.num_qubits):
+            # X Basis: Apply a Hadamard gate before measurement
+            x_circuit.h(qubit)
+
+            # Y Basis: Apply a Sdg gate followed by a Hadamard gate before measurement
+            y_circuit.sdg(qubit)
+            y_circuit.h(qubit)
+
+        # Add measurements to all circuits
+        x_circuit.measure_all()
+        y_circuit.measure_all()
+        z_circuit.measure_all()
+
+        return x_circuit, y_circuit, z_circuit
+
+    @staticmethod
+    def _process_results(job_result):
         """
-        Args:
-            num_qubits: The number of qubits in the quantum circuit.
-            num_pps: The number of process parameters to encode.
-            num_blocks: The number of blocks of parameterized gates to apply in the circuit.
-            alpha: The scaling factor for the rotation angles of the parameterized gates.
-            isotropic: Whether to use the same parameters for the RZZ, RYY, RXX gates (isotropic encoding) or
-                        different parameters for each gate (anisotropic encoding).
-            merge: Whether multiple sets of parameters are merged and encoded together.
-            processed_data_directory: The directory where the processed data (e.g., encoded parameters,
-                        fiducial states) will be saved.
-            api_key_file: The file containing the API key for accessing the real quantum device.
-            backend_name: The name of the backend to use for running the circuit. If None, the least busy
-                        backend will be selected automatically.
-            fake: Whether to use a fake backend for testing purposes. If True, the code will run on a fake
-                        backend instead of a real quantum device, which can be useful for development and
-                        testing without consuming real QPU resources.
-        """
-        super().__init__(num_qubits, num_pps, num_blocks, alpha, isotropic, merge, processed_data_directory)
-        self.fake = fake  # Flag to indicate whether to use a fake backend for testing purposes
-        self.save_dir = save_directory  # Directory for saving results from the quantum device
-
-        self.service = None
-        self.backend = None  # The backend for running the circuit on a real quantum device (e.g., ibm_torino)
-        self.pm = None  # The preset pass manager for transpiling the circuit for the real device
-        self._setup_account(api_key_file)
-        self._setup_backend(backend_name=backend_name)
-
-    def _setup_account(self, api_key_file):
-        """
-        Set up the account for accessing the real quantum device. This method should handle the authentication
-        process using the provided API key file and set up the necessary credentials for accessing the quantum device.
-        Args:
-            api_key_file: The file containing the API key for accessing the real quantum device.
-        """
-        if not self.fake:
-            # Only need to set this up if we are using the real quantum device. If using a fake backend,
-            # we can skip this step.
-            try:
-                with open(api_key_file, 'r') as f:
-                    apikey_data = json.load(f)
-                api_key = apikey_data['apikey']
-            except FileNotFoundError:
-                raise FileNotFoundError(
-                    f"API key file '{api_key_file}' not found. Please create the file with your IBM Quantum API key.")
-
-            # Save the account (only need to do this once)
-            QiskitRuntimeService.save_account(token=api_key, overwrite=True, region='us-east',
-                                              instance="crn:v1:bluemix:public:quantum-computing:us-east:a/0d940a59b3684541bae050f33af15f99:98ac63b0-7a49-4808-9605-7245b2a0dae5::"
-                                              )
-            self.service = QiskitRuntimeService()
-
-    def _setup_backend(self, backend_name=None, num_shots=4096):
-        """
-        Set up the backend for running the circuit on a real quantum device. This method should select
-        an appropriate quantum device from the available options and set up the necessary configurations
-        for running the circuit on that device.
-
-        Also sets up the preset pass manager for transpiling the circuit for the real device, which can help
-        optimize the circuit for the specific hardware and reduce noise.
-
-        Lastly, creates the SamplerV2 object that will be used to execute the circuit
-        and compute the expectation values of the observables based on the raw counts from the measurements.
+        Separates out the x_result, y_result, and z_result form each set of parameters and puts the
+        counts into a dictionary.
 
         Args:
-            backend_name: The name of the backend to use for running the circuit. If None, the least busy
-                            backend will be selected automatically.
-            num_shots: The number of shots to use when running the circuit on the real device. This
-                            determines how many times the circuit will be executed to
-        """
-        if self.fake:
-            self.backend = FakeTorino()
-        else:
-            if self.service is None:
-                raise ValueError("The account has not been set up yet. Please call the _setup_account method first.")
+            job_result: The results from a Sampler Job
 
-            if backend_name:
-                self.backend = self.service.backend(backend_name)
-                print("Using backend:", self.backend.name)
-            else:
-                # Get the least busy backend
-                self.backend = self.service.least_busy(operational=True, simulator=False, min_num_qubits=self.num_qubits)
-                print("Using least busy backend:", self.backend.name)
-
-        # Preset Pass Manager for transpilation
-        self.pm = generate_preset_pass_manager(backend=self.backend, optimization_level=3)
-
-        # SamplerV2 Settings
-        twirling_options = TwirlingOptions(enable_gates=True)
-        sampler_options = SamplerOptions(default_shots=num_shots, twirling=twirling_options)
-        self.sampler = Sampler(mode=self.backend, options=sampler_options)
-
-    def run_circuit(self, parameters, shots=None):
-        """
-        Run the circuit using the Sampler and for the given parameters, computes the expectation values
-        of the observables. The parameters should be a list of values that will be used to set the
-        rotation parameters of the gates.
-
-        Multiple sets of parameters can be passed in a list of lists, where each inner list contains the
-        parameter values for a single data point to be encoded and run through the circuit. Returns the
-        quantum encoded state (expectation values of the observables) for each set of parameters in the list.
-
-        If multiple sets of parameters are passed, the different circuit executions will be combined into
-        a single job to reduce QPU overhead time
-
-        Since we are using a Sampler, we have to modify the circuit to include rotations to change the
-        measurement basis for each observable, and then explicitly include a measurement of all the qubits.
-            X Basis: Apply a Hadamard gate before measurement
-            Y Basis: Apply a Sdg gate followed by a Hadamard gate before measurement
-            Z Basis: No additional gates needed before measurement
-        Args:
-            parameters: A list of lists, where each inner list contains the parameter values for a
-                        single data point to be encoded and run through the circuit. The length of
-                        each inner list should be equal to the number of rotation parameters in the
-                        circuit.
-            shots: The number of shots to use when running the circuit on the real device. Can override
-                        the default number of shots specified in the Sampler options.
         Returns:
-            results: A list of lists, where each inner list contains the counts for each measurement outcome.
-                        For each set of process parameters, receive the counts for each observable (X, Y, Z)
-                        for each qubit. These counts can then be used to compute the expectation values of
-                        the observables.
+            A list of dictionaries for each set of parameters, where each dictionary contains the
+            counts for the x, y, and z observables.
         """
-        if not isinstance(parameters[0], list):
-            parameters = [parameters]  # If a single set of parameters is passed, convert it to a list of lists
-
         results = []
-        pub_list = []
-        for param_set in parameters:
-            # First ensure the parameters are the correct length
-            if len(param_set) != len(self.rotation_params):
-                raise ValueError(f"Each set of parameters must have the same length as the number of rotation "
-                                 f"parameters in the circuit ({len(self.rotation_params)}).")
-
-            self.bind_parameters(param_set)  # Bind the parameters to the circuit
-            bound_circuit = self.get_bound_circuit()  # Get the bound circuit with the parameters set
-
-            x_circuit = bound_circuit.copy()
-            y_circuit = bound_circuit.copy()
-            z_circuit = bound_circuit.copy()
-            for qubit in range(self.num_qubits):
-                # X Basis: Apply a Hadamard gate before measurement
-                x_circuit.h(qubit)
-
-                # Y Basis: Apply a Sdg gate followed by a Hadamard gate before measurement
-                y_circuit.sdg(qubit)
-                y_circuit.h(qubit)
-
-            # Add measurements to all circuits
-            x_circuit.measure_all()
-            y_circuit.measure_all()
-            z_circuit.measure_all()
-
-            # Transpile the circuits for the real device using the preset pass manager to optimize for the hardware
-            x_isa_circuit = self.pm.run(x_circuit)
-            y_isa_circuit = self.pm.run(y_circuit)
-            z_isa_circuit = self.pm.run(z_circuit)
-
-            # Combine the circuits into a single list for the Sampler
-            pub_list.append(x_isa_circuit)
-            pub_list.append(y_isa_circuit)
-            pub_list.append(z_isa_circuit)
-
-        # Add a user input validation step to ensure that we should actually use some QPU resources
-        user_input = input(f"You are about to run {len(parameters)} sets of parameters on the real "
-                           f"quantum device, which will consume QPU resources. You are going to use "
-                           f"the\r\n\r\n-----{self.backend.name}-----\r\n\r\nbackend. Do you want to proceed? (y/n): ")
-        if user_input.lower() != 'y':
-            print("Aborting the execution on the real quantum device.")
-            return None
-
-        # Now that all circuits have been compiled into a single list, we can run them together
-        # in a single job to reduce overhead time
-        if shots is not None:
-            # Override the default number of shots if specified in the method call
-            job = self.sampler.run(pub_list, shots=shots)
-        else:
-            job = self.sampler.run(pub_list)  # Use the default number of shots specified in the Sampler options
-        print("Job ID:", job.job_id())
-        job_result = job.result()
-
-        # Now separate the results for each x/y/z observable and for each set of parameters
         for i in range(0, len(job_result), 3):
             x_result = job_result[i]
-            y_result = job_result[i+1]
-            z_result = job_result[i+2]
+            y_result = job_result[i + 1]
+            z_result = job_result[i + 2]
 
-            # Get the counts for each observable and compute the expectation value based on the counts
-            x_counts = x_result.data.meas.get_counts()
-            y_counts = y_result.data.meas.get_counts()
-            z_counts = z_result.data.meas.get_counts()
+            # Extract counts based on the type of object that the results are (may change if using
+            # Statevector approach vs SamplerV2 approach)
+            if not isinstance(x_result, dict):
+                # If using the SamplerV2, the counts will be in a dictionary format
+                x_counts = x_result.data.meas.get_counts()
+                y_counts = y_result.data.meas.get_counts()
+                z_counts = z_result.data.meas.get_counts()
+            else:  # The result already holds the counts
+                x_counts = x_result
+                y_counts = y_result
+                z_counts = z_result
 
             results.append({
                 'x_counts': x_counts,
                 'y_counts': y_counts,
                 'z_counts': z_counts
             })
-
-        if not self.fake:
-            # Don't save if using fake backend
-            self._save_results(results, parameters, job.job_id())  # Save the results to a file for future reference
-
-        # Get expectation values from the counts results
-        exp_val = self._compute_expectation_values(results)
-        return exp_val
+        return results
 
     def _compute_expectation_values(self, counts):
         """
-        Compute the expectation values of the observables based on the raw counts from the measurements.
-        This method can be used to analyze the noise characteristics of the quantum device by comparing
-        the expectation values for different sets of parameters and different observables.
+        Compute the expectation values of the observables based on the raw counts from the
+        measurements. This method can be used to analyze the noise characteristics of the quantum
+        device by comparing the expectation values for different sets of parameters and different
+        observables.
 
         Args:
-            counts: The raw counts for each measurement outcome, which can be used to compute the expectation
-                    values of the observables.
+            counts: The raw counts for each measurement outcome, which can be used to compute the
+                    expectation values of the observables.
         Returns:
-            expectation_values: The computed expectation values for each observable based on the raw counts.
+            expectation_values: The computed expectation values for each observable based on the raw
+                                counts.
         """
         expectation_values = []
         observables = self._get_observables()
@@ -579,19 +443,328 @@ class QuantumComputerProcessParameterEncoder(ProcessParameterEncoder):
         return expectation_values
 
 
+class SimulatorSamplerProcessParameterEncoder(SamplerProcessParameterEncoder):
+    """
+    A specific encoder that encodes classical data using parameterized quantum circuits and includes
+    the functionality for running the circuit on a simulator backend. This class inherits from the
+    ProcessParameterEncoder class and implements the run_circuit method to execute the circuit on a
+    simulator.
+
+    Importantly, this encoder uses the Sampler primitive instead of Estimator, which allows us to
+    get the raw counts for each measurement outcome. Results can be used to compute the expectation
+    values of the observables and analyze the noise characteristics due to varying numbers of
+    shots.
+    """
+
+    def __init__(self, num_qubits, num_pps, num_blocks=1, alpha=1.0, isotropic=True, merge=False,
+                 processed_data_directory="process_parameters",
+                 ):
+        super().__init__(num_qubits, num_pps, num_blocks, alpha, isotropic, merge,
+                         processed_data_directory)
+        self._set_up_simulator()
+
+    def _set_up_simulator(self):
+        """
+        Sets up the simulator backend (e.g., Qiskit Aer) for running the circuit. Additionally,
+        creates the Sampler object that will be used to execute the circuit and provide the counts
+        of the quantum circuit
+        """
+        # Initialize the simulator using Qiskit Aer SamplerV2
+        run_options = {}
+        if self.num_qubits < 20:
+            method = "statevector"
+        else:
+            method = "matrix_product_state"
+        backend_options = {"method": method}
+        self.sampler = SimSampler(default_shots=4096,
+                                  options={
+                                      "run_options": run_options,
+                                      "backend_options": backend_options
+                                  })
+
+    def run_circuit(self, parameters, shots=None):
+        """
+        Run the circuit using the Sampler and for the given parameters, computes the counts of the
+        possible measurement outcomes. The parameters should be a list of values that will be
+        used to set the rotation parameters of the gates.
+
+        Multiple sets of parameters can be passed in a list of lists, where each inner list contains
+        the parameter values for a single data point to be encoded and run through the circuit.
+
+        Since we are using a Sampler, we have to modify the circuit to include rotations to change
+        the measurement basis for each observable, and then explicitly include a measurement of
+        all the qubits.
+            X Basis: Apply a Hadamard gate before measurement
+            Y Basis: Apply a Sdg gate followed by a Hadamard gate before measurement
+            Z Basis: No additional gates needed before measurement
+
+        Args:
+            parameters: A list of lists, where each inner list contains the parameter values for a
+            single data point to be encoded and run through the circuit. The length of each inner
+            list should be equal to the number of rotation parameters in the circuit.
+            shots: The number of shots to use when running the circuit on the simulator. Can
+                        override the default number of shots specified in the Sampler options.
+
+        Returns:
+            results: A list of lists, where each inner list contains the counts for each measurement
+                        outcome. For each set of process parameters, receive the counts for each
+                        observable (X, Y, Z) for each qubit. These counts can then be used to
+                        compute the expectation values of the observables.
+        """
+        parameters = self._reformat_parameters(parameters)
+
+        pub_list = []
+        t1 = time.time()
+        for param_set in parameters:
+            # First ensure the parameters are the correct length
+            self._verify_param_length(param_set)
+
+            # Prepare the circuits for each observable by adding the necessary gates to change the
+            # measurement basis
+            x_circuit, y_circuit, z_circuit = self._prepare_circuit_for_sampling(param_set)
+
+            # Combine the circuits into a single list for the Sampler
+            pub_list.append(x_circuit)
+            pub_list.append(y_circuit)
+            pub_list.append(z_circuit)
+
+        # Now that all circuits have been compiled into a single list, we can run them together
+        # in a single job to reduce overhead time
+        if shots is not None:
+            # Override the default number of shots if specified in the method call
+            job = self.sampler.run(pub_list, shots=shots)
+        else:
+            # Use the default number of shots specified in the Sampler options
+            job = self.sampler.run(pub_list)
+        job_result = job.result()
+        t2 = time.time()
+        print("Total time:", t2 - t1)
+        print("Execution time:", job_result[0].metadata['simulator_metadata']['time_taken_execute'])
+
+        # Now separate the results for each x/y/z observable and for each set of parameters
+        results = self._process_results(job_result)
+
+        return results
+
+
+class QuantumComputerProcessParameterEncoder(SamplerProcessParameterEncoder):
+    """
+    A specific encoder that encodes classical data using parameterized quantum circuits and includes
+    the functionality for running the circuit on a real quantum device. This class inherits from the
+    ProcessParameterEncoder class and implements the run_circuit method to execute the circuit on a
+    real device.
+
+    Because we are interested in noise from the Q.C., we use a sampler to achieve the raw counts
+    of different measurement outcomes, which can be used to compute the expectation values of the
+    observables
+    """
+
+    def __init__(self, num_qubits, num_pps, num_blocks=1, alpha=1.0, isotropic=True, merge=False,
+                 processed_data_directory="process_parameters",
+                 save_directory="quantum_results",
+                 api_key_file="apikey.json",
+                 backend_name='ibm_torino',
+                 fake=True
+                 ):
+        """
+        Args:
+            num_qubits: The number of qubits in the quantum circuit.
+            num_pps: The number of process parameters to encode.
+            num_blocks: The number of blocks of parameterized gates to apply in the circuit.
+            alpha: The scaling factor for the rotation angles of the parameterized gates.
+            isotropic: Whether to use the same parameters for the RZZ, RYY, RXX gates (isotropic
+                        encoding) or different parameters for each gate (anisotropic encoding).
+            merge: Whether multiple sets of parameters are merged and encoded together.
+            processed_data_directory: The directory where the processed data (e.g., encoded
+                        parameters, fiducial states) will be saved.
+            api_key_file: The file containing the API key for accessing the real quantum device.
+            backend_name: The name of the backend to use for running the circuit. If None, the least
+                        busy backend will be selected automatically.
+            fake: Whether to use a fake backend for testing purposes. If True, the code will run on
+                        a fake backend instead of a real quantum device, which can be useful for
+                        development and testing without consuming real QPU resources.
+        """
+        super().__init__(num_qubits, num_pps, num_blocks, alpha, isotropic, merge,
+                         processed_data_directory)
+        self.fake = fake  # Flag to indicate whether to use a fake backend for testing purposes
+        self.save_dir = save_directory  # Directory for saving results from the quantum device
+
+        self.service = None
+        self.backend = None  # The backend for running the circuit on a real quantum device
+        self.pm = None  # The preset pass manager for transpiling the circuit for the real device
+        self._setup_account(api_key_file)
+        self._setup_backend(backend_name=backend_name)
+
+    def _setup_account(self, api_key_file):
+        """
+        Set up the account for accessing the real quantum device. This method should handle the
+        authentication process using the provided API key file and set up the necessary
+        credentials for accessing the quantum device.
+        Args:
+            api_key_file: The file containing the API key for accessing the real quantum device.
+        """
+        if not self.fake:
+            # Only need to set this up if we are using the real quantum device. If using a fake
+            # backend, we can skip this step.
+            try:
+                with open(api_key_file, 'r') as f:
+                    apikey_data = json.load(f)
+                api_key = apikey_data['apikey']
+            except FileNotFoundError:
+                raise FileNotFoundError(
+                    f"API key file '{api_key_file}' not found. Please create the file with your "
+                    f"IBM Quantum API key.")
+
+            # Save the account (only need to do this once)
+            QiskitRuntimeService.save_account(token=api_key, overwrite=True, region='us-east',
+                                              instance="crn:v1:bluemix:public:quantum-computing:us-east:a/0d940a59b3684541bae050f33af15f99:98ac63b0-7a49-4808-9605-7245b2a0dae5::"
+                                              )
+            self.service = QiskitRuntimeService()
+
+    def _setup_backend(self, backend_name=None, num_shots=4096):
+        """
+        Set up the backend for running the circuit on a real quantum device. This method should
+        select an appropriate quantum device from the available options and set up the necessary
+        configurations for running the circuit on that device.
+
+        Also sets up the preset pass manager for transpiling the circuit for the real device, which
+        can help optimize the circuit for the specific hardware and reduce noise.
+
+        Lastly, creates the SamplerV2 object that will be used to execute the circuit
+        and compute the expectation values of the observables based on the raw counts from the
+        measurements.
+
+        Args:
+            backend_name: The name of the backend to use for running the circuit. If None, the least
+            busy backend will be selected automatically.
+            num_shots: The number of shots to use when running the circuit on the real device. This
+                            determines how many times the circuit will be executed to
+        """
+        if self.fake:
+            self.backend = FakeTorino()
+        else:
+            if self.service is None:
+                raise ValueError(
+                    "The account has not been set up yet. Please call the _setup_account method "
+                    "first.")
+
+            if backend_name:
+                self.backend = self.service.backend(backend_name)
+                print("Using backend:", self.backend.name)
+            else:
+                # Get the least busy backend
+                self.backend = self.service.least_busy(operational=True, simulator=False,
+                                                       min_num_qubits=self.num_qubits)
+                print("Using least busy backend:", self.backend.name)
+
+        # Preset Pass Manager for transpilation
+        self.pm = generate_preset_pass_manager(backend=self.backend, optimization_level=3)
+
+        # SamplerV2 Settings
+        twirling_options = TwirlingOptions(enable_gates=True)
+        sampler_options = SamplerOptions(default_shots=num_shots, twirling=twirling_options)
+        self.sampler = Sampler(mode=self.backend, options=sampler_options)
+
+    def run_circuit(self, parameters, shots=None):
+        """
+        Run the circuit using the Sampler and for the given parameters, computes the expectation
+        values of the observables. The parameters should be a list of values that will be used to
+        set the rotation parameters of the gates.
+
+        Multiple sets of parameters can be passed in a list of lists, where each inner list contains
+        the parameter values for a single data point to be encoded and run through the circuit.
+        Returns the quantum encoded state (expectation values of the observables) for each set of
+        parameters in the list.
+
+        If multiple sets of parameters are passed, the different circuit executions will be combined
+        into a single job to reduce QPU overhead time
+
+        Since we are using a Sampler, we have to modify the circuit to include rotations to change
+        the measurement basis for each observable, and then explicitly include a measurement of
+        all the qubits.
+            X Basis: Apply a Hadamard gate before measurement
+            Y Basis: Apply a Sdg gate followed by a Hadamard gate before measurement
+            Z Basis: No additional gates needed before measurement
+        Args:
+            parameters: A list of lists, where each inner list contains the parameter values for a
+                        single data point to be encoded and run through the circuit. The length of
+                        each inner list should be equal to the number of rotation parameters in the
+                        circuit.
+            shots: The number of shots to use when running the circuit on the real device. Can
+                        override the default number of shots specified in the Sampler options.
+        Returns:
+            results: A list of lists, where each inner list contains the counts for each measurement
+                        outcome. For each set of process parameters, receive the counts for each
+                        observable (X, Y, Z) for each qubit. These counts can then be used to
+                        compute the expectation values of the observables.
+        """
+        parameters = self._reformat_parameters(parameters)
+
+        pub_list = []
+        for param_set in parameters:
+            # First ensure the parameters are the correct length
+            self._verify_param_length(param_set)
+
+            # Prepare the circuits for each observable by adding the necessary gates to change the
+            # measurement basis
+            x_circuit, y_circuit, z_circuit = self._prepare_circuit_for_sampling(param_set)
+
+            # Transpile the circuits for the real device using the preset pass manager to optimize
+            # for the hardware
+            x_isa_circuit = self.pm.run(x_circuit)
+            y_isa_circuit = self.pm.run(y_circuit)
+            z_isa_circuit = self.pm.run(z_circuit)
+
+            # Combine the circuits into a single list for the Sampler
+            pub_list.append(x_isa_circuit)
+            pub_list.append(y_isa_circuit)
+            pub_list.append(z_isa_circuit)
+
+        # Add a user input validation step to ensure that we should actually use some QPU resources
+        user_input = input(f"You are about to run {len(parameters)} sets of parameters on the real "
+                           f"quantum device, which will consume QPU resources. You are going to use "
+                           f"the\r\n\r\n-----{self.backend.name}-----\r\n\r\nbackend. Do you want "
+                           f"to proceed? (y/n): ")
+        if user_input.lower() != 'y':
+            print("Aborting the execution on the real quantum device.")
+            return None
+
+        # Now that all circuits have been compiled into a single list, we can run them together
+        # in a single job to reduce overhead time
+        if shots is not None:
+            # Override the default number of shots if specified in the method call
+            job = self.sampler.run(pub_list, shots=shots)
+        else:
+            job = self.sampler.run(
+                pub_list)  # Use the default number of shots specified in the Sampler options
+        print("Job ID:", job.job_id())
+        job_result = job.result()
+
+        # Now separate the results for each x/y/z observable and for each set of parameters
+        results = self._process_results(job_result)
+
+        if not self.fake:
+            # Don't save if using fake backend
+            self._save_results(results, parameters,
+                               job.job_id())  # Save the results to a file for future reference
+
+        # Get expectation values from the counts results
+        exp_val = self._compute_expectation_values(results)
+        return exp_val
+
     def _save_results(self, results, parameters, job_id):
         """
-        Save results to a file for future reference. This includes the raw counts for each observable for each
-        set of parameters, which can be used to compute the expectation values and analyze the noise characteristics
-        of the quantum device
+        Save results to a file for future reference. This includes the raw counts for each
+        observable for each set of parameters, which can be used to compute the expectation
+        values and analyze the noise characteristics of the quantum device
         Args:
-            results: The results to be saved, which should include the raw counts for each observable for each set
-                        of parameters.
-            parameters: The corresponding parameters for each set of results, which can be used to analyze the
-                            relationship between the process parameters and the noise characteristics of the quantum
-                            device.
-            job_id: The ID of the job that was run on the quantum device, which can be used for tracking and
-                        reference purposes. The save file will be named with the job ID
+            results: The results to be saved, which should include the raw counts for each
+                        observable for each set of parameters.
+            parameters: The corresponding parameters for each set of results, which can be used to
+                            analyze the relationship between the process parameters and the noise
+                            characteristics of the quantum device.
+            job_id: The ID of the job that was run on the quantum device, which can be used for
+                        tracking and reference purposes. The save file will be named with the job ID
         Returns:
             None
         """
@@ -613,21 +786,28 @@ if __name__ == "__main__":
     # Example usage of the SimulatorProcessParameterEncoder
     num_qubits = 11
     num_pps = 10
-    encoder = SimulatorProcessParameterEncoder(num_qubits=num_qubits, num_pps=num_pps, num_blocks=1, alpha=1.0,
-                                              isotropic=True, merge=False)
+    encoder = SimulatorProcessParameterEncoder(num_qubits=num_qubits, num_pps=num_pps, num_blocks=1,
+                                               alpha=1.0, isotropic=True, merge=False)
 
     # Example set of parameters to encode (length should be equal to num_pps)
-    parameter1 = [0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0]  # Example parameter values for the rotation gates
-    parameter2 = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]  # Another set of parameter values for testing
+    parameter1 = np.random.uniform(0, 1, num_pps).tolist()
+    parameter2 = np.random.uniform(0, 1, num_pps).tolist()
     parameters = [parameter1, parameter2]  # Combine the parameter sets into a list
     results = encoder.run_circuit(parameters)
     for result in results:
         print("Expectation values of observables for set:\r\n", result)
 
-    # Now use the QuantumComputerProcessParameterEncoder to run on a real device (uncomment the lines below to run on a real device)
-    quantum_encoder = QuantumComputerProcessParameterEncoder(num_qubits=num_qubits, num_pps=num_pps, num_blocks=1,
-                                                             alpha=1.0, isotropic=True, merge=False, fake=True)
+    sampler_encoder = SimulatorSamplerProcessParameterEncoder(num_qubits=num_qubits,
+                                                              num_pps=num_pps, num_blocks=1,
+                                                              alpha=1.0, isotropic=True,
+                                                              merge=False)
+    sampler_results = sampler_encoder.run_circuit(parameters, shots=4096)
+
+    # Now use the QuantumComputerProcessParameterEncoder to run on a real device
+    quantum_encoder = QuantumComputerProcessParameterEncoder(num_qubits=num_qubits, num_pps=num_pps,
+                                                             num_blocks=1, alpha=1.0,
+                                                             isotropic=True, merge=False,
+                                                             fake=True)
     quantum_results = quantum_encoder.run_circuit(parameters, shots=18000)
     for result in quantum_results:
         print("Expectation values of observables for set (Real):\r\n", result)
-
