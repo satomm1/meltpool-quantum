@@ -130,7 +130,6 @@ class KMeansMeltpoolDataset(Dataset):
     def __init__(self, encoded_clusters_location, target_latent_vectors_location, index_location,
                  cluster_map_location):
         """
-
         Args:
             encoded_clusters_location: The file path to the encoded cluster centers (input
             features for each sample)
@@ -149,9 +148,11 @@ class KMeansMeltpoolDataset(Dataset):
             self.index_map = pickle.load(f)
         self.num_samples = len(self.index_map)
 
-        # Load the cluster_map (txt file with each line containing index for the sample)
-        with open(cluster_map_location, "r") as f:
-            self.cluster_map = [int(line.strip()) for line in f]
+        # Load the cluster_map (numpy memmap) to map from sample index to cluster center index
+        self.cluster_map = np.memmap(cluster_map_location,
+                                     dtype=np.uint16,
+                                     mode='r',
+                                     shape=(self.num_samples * 50,))
 
         # Load the target latent vectors (ground truth)
         self.target_latent_vectors = torch.load(target_latent_vectors_location, map_location="cpu")

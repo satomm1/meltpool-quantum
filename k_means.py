@@ -90,7 +90,7 @@ class ClusterParameters:
             None
         """
         # Read the txt file containing layer_num,image_num for the subset of samples
-        subset_file = os.path.join(self.pp_directory, "train_indices_subset.txt")
+        subset_file = os.path.join(self.pp_directory, "train_indices_subset20.txt")
         subset = np.loadtxt(subset_file, dtype=int, delimiter=",")
 
         prev_layer_num = None
@@ -105,6 +105,10 @@ class ClusterParameters:
             if layer_num != prev_layer_num:
                 prev_layer_num = layer_num
                 print(f"\r\nProcessing Layer {layer_num}")
+                print(f"Current data size: {data_index} samples")
+
+                # Get unique rows in self.data to reduce memory usage before loading new data
+                data_index = self._get_unique_rows(data_index)
 
                 file_path = os.path.join(self.xypt_directory, f"T500_3D_Scan_Strategies_fused_layer{layer_num:04d}.csv")
                 data = pd.read_csv(file_path, names=['X', 'Y', 'P', 'T'])
@@ -121,7 +125,14 @@ class ClusterParameters:
                 print(f"\r\nReached maximum of {self.max_samples} samples for clustering.")
                 return  # Only process  samples for clustering
 
-    def _extract_row_data(self, data, idx, pps_to_use, subsample=10):
+        # After processing all samples, get unique rows one last time to reduce memory usage
+        data_index = self._get_unique_rows(data_index)
+        # Trim self.data to the actual number of unique samples loaded
+        self.data = self.data[:data_index, :]
+        print(f"\r\nFinished loading process parameters. Total unique samples: {data_index}")
+
+    @staticmethod
+    def _extract_row_data(data, idx, pps_to_use, subsample=10):
         """
         Extract the row data from the data structure at the given index.
 
@@ -133,13 +144,35 @@ class ClusterParameters:
         """
         # Quantumly encode this data row and the previous 49 rows for a total of 50 rows
         row_data = data.iloc[max(0, idx - 49):idx + 1]
+
+        # Round 'A', 'AX', 'AY' to 2 decimal places (if they exist in the data)
+        for param in ['A', 'AX', 'AY']:
+            if param in row_data.columns:
+                row_data[param] = row_data[param].round(2)
+
         row_data = row_data[pps_to_use].values
+
+        # Round all data to 8 decimal places to reduce the number of unique rows
+        row_data = np.round(row_data, decimals=8)
+
+        # Get unique rows in row_data (since many rows may be identical)
+        row_data = np.unique(row_data, axis=0)
 
         # Randomly subsample "subsample" rows from the 50 rows
         if row_data.shape[0] > subsample:
             selected_indices = np.random.choice(row_data.shape[0], subsample, replace=False)
             row_data = row_data[selected_indices, :]
         return row_data
+
+    def _get_unique_rows(self, data_index):
+        unique_data = np.unique(self.data[:data_index, :], axis=0)
+
+        # Now insert back into self.data, filling the rest with zeros
+        self.data = np.zeros_like(self.data)  # Reset data array
+        self.data[:unique_data.shape[0], :] = unique_data  # Fill with unique rows
+
+        # Return data index of shortened data
+        return unique_data.shape[0]
 
 class ClusterEncoder:
     """
@@ -206,11 +239,13 @@ class ClusterEncoder:
             i += 1
 
         # Save the encoded clusters to a .npy file
-        encoded_file = os.path.join(self.data_processed_directory, f"encoded_clusters_iso{self.num_pps}.npy")
+        encoded_file = os.path.join(self.data_processed_directory,
+                                    f"encoded_{len(self.cluster_centers)}clusters_iso{self.num_pps}.npy")
         np.save(encoded_file, self.encoded_clusters)
         print(f"Encoded clusters saved to {encoded_file}")
 
-def map_data_to_clusters(cluster_centers, pp_directory, xypt_directory):
+
+def map_data_to_clusters(kmeans, pp_directory, xypt_directory):
     """
     Creates a file that contains a map from each datapoint to its closest cluster center.
     Used in a pytorch Dataset to quickly load the correct encoded cluster center for each
@@ -221,41 +256,55 @@ def map_data_to_clusters(cluster_centers, pp_directory, xypt_directory):
     """
     print("Mapping data points to closest cluster centers (this may take a while)...")
     print("    Beginning with train set...")
-    _map_set_to_cluster('train', cluster_centers, pp_directory, xypt_directory)
+    _map_set_to_cluster('train', kmeans, pp_directory, xypt_directory)
     print("    Beginning with val set...")
-    _map_set_to_cluster('val', cluster_centers, pp_directory, xypt_directory)
+    _map_set_to_cluster('val', kmeans, pp_directory, xypt_directory)
     print("    Beginning with test set...")
-    _map_set_to_cluster('test', cluster_centers, pp_directory, xypt_directory)
+    _map_set_to_cluster('test', kmeans, pp_directory, xypt_directory)
 
-def _map_set_to_cluster(set: str, cluster_centers, pp_directory, xypt_directory):
+
+def _map_set_to_cluster(dataset: str, kmeans, pp_directory, xypt_directory):
     """
     Maps a set of data points to their closest cluster centers.
 
     Args:
-        set: Name of the set to map (e.g., "train", "val", "test")
+        dataset: Name of the set to map (e.g., "train", "val", "test")
     Returns:
         None
     """
     # Read the txt file containing layer_num,image_num for the full set of sample
-    indices_file = os.path.join(pp_directory, f"{set}_indices.txt")
+    indices_file = os.path.join(pp_directory, f"{dataset}_indices.txt")
     indices = np.loadtxt(indices_file, dtype=int, delimiter=",")
 
+    # first count the number of data points to be mapped for progress tracking
+    num_data_points = 0
+    for layer_num, image_num in indices:
+
+        if layer_num == 1 or layer_num == 5:
+            continue  # Skip layers 1 and 5
+        num_data_points += 1
+
     # Prepare to save the mapping from each data point to its closest cluster center
-    # We will write line by line to avoid memory issues
-    cluster_map_file = os.path.join(pp_directory, f"{set}_cluster_mapping.txt")
-    if os.path.exists(cluster_map_file):
-        # If file already exists, clear it
-        open(cluster_map_file, 'w').close()
+    # We will write to a numpy memmap file for efficient storage and read access
+    cluster_map_file = os.path.join(pp_directory, f"{dataset}_cluster_mapping.npy")
+
+    # Note: uint16 works as long as num_clusters <= 65535, which is the case for our clustering
+    cluster_map = np.memmap(cluster_map_file, dtype=np.uint16, mode='w+',
+                            shape=(num_data_points * 50,))
 
     prev_layer_num = None
     data = None
     triggered_indexes = None
+    current_index = 0
     for layer_num, image_num in indices:
 
         if layer_num == 1 or layer_num == 5:
             continue  # Skip layers 1 and 5
 
         if layer_num != prev_layer_num:
+            # Flush the memmap to save the current mapping before loading new data
+            cluster_map.flush()
+
             prev_layer_num = layer_num
             print(f"        Processing Layer {layer_num}")
 
@@ -269,41 +318,38 @@ def _map_set_to_cluster(set: str, cluster_centers, pp_directory, xypt_directory)
         row_data = row_data[PP_TO_USE].values
 
         # Map each row of row_data to the closest cluster center and save the mapping to a file
-        cluster_mapping = np.zeros(row_data.shape[0], dtype=int)
-        for i in range(row_data.shape[0]):
-            distances = np.linalg.norm(cluster_centers - row_data[i, :], axis=1)
-            closest_cluster = np.argmin(distances)
-            cluster_mapping[i] = closest_cluster
+        cluster_mapping = kmeans.predict(row_data)
 
-        # Save the cluster mapping to a file
-        with open(cluster_map_file, 'a') as f:
-            for cluster_idx in cluster_mapping:
-                f.write(f"{cluster_idx}\n")
+        # Save the cluster mapping
+        cluster_map[current_index:current_index + cluster_mapping.shape[0]] = cluster_mapping
+        current_index += cluster_mapping.shape[0]
 
+    # Flush the memmap to ensure all data is written to disk
+    cluster_map.flush()
+    print(f"Cluster mapping for {dataset} set saved to {cluster_map_file}")
 
 if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(description="Cluster process parameters and encode cluster centers.")
     parser.add_argument("--kmeans", action="store_true", help="Whether to perform KMeans clustering (if False, will load existing model)")
+    parser.add_argument("--n_clusters", type=int, default=10000,
+                        help="Number of clusters to form in KMeans")
     parser.add_argument("--encode", action="store_true", help="Whether to encode the cluster centers into quantum circuits")
+    parser.add_argument('--map', action="store_true",
+                        help="Whether to map each data point to its closest cluster center and save the mapping to a file")
     args = parser.parse_args()
 
     xypt_directory = "./process_parameters/XYPT_commands"
     pp_directory = "./process_parameters"
-    k_means_path = os.path.join(pp_directory, "kmeans_10000_clusters.pkl")
+    k_means_path = os.path.join(pp_directory, f"kmeans_{args.n_clusters}_clusters.pkl")
 
     np.random.seed(169846)
 
     if args.kmeans:
         print("Performing KMeans clustering of process parameters...")
         clusterer = ClusterParameters(xypt_directory, pp_directory)
-        if os.path.exists(k_means_path):
-            with open(k_means_path, 'rb') as f:
-                kmeans = pickle.load(f)
-            print(f"Loaded existing KMeans model from {k_means_path}")
-        else:
-            kmeans = clusterer.cluster()
-        clusterer.evaluate_clustering(kmeans)
+        kmeans = clusterer.cluster(n_clusters=args.n_clusters, save=True)
+        # clusterer.evaluate_clustering(kmeans)
 
     if args.encode:
         print("Performing quantum encoding of cluster centers...")
@@ -311,11 +357,11 @@ if __name__ == "__main__":
         encoder = ClusterEncoder(k_means_path, num_blocks=1)
         encoder.encode_clusters()
 
-    # Map each data point to its closest cluster center and save the mapping to a file
-    # This is used in the PyTorch Dataset to quickly load the correct encoded cluster center for
-    # each data point during training
-    if os.path.exists(k_means_path):
-        with open(k_means_path, 'rb') as f:
-            kmeans = pickle.load(f)
-        cluster_centers = kmeans.cluster_centers_
-        map_data_to_clusters(cluster_centers, pp_directory, xypt_directory)
+    if args.map:
+        # Map each data point to its closest cluster center and save the mapping to a file
+        # This is used in the PyTorch Dataset to quickly load the correct encoded cluster center for
+        # each data point during training
+        if os.path.exists(k_means_path):
+            with open(k_means_path, 'rb') as f:
+                kmeans = pickle.load(f)
+            map_data_to_clusters(kmeans, pp_directory, xypt_directory)

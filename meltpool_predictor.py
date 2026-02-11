@@ -352,16 +352,18 @@ if __name__ == "__main__":
                 # Create datasets and dataloaders
                 if args.kmeans:
                     train_dataset = KMeansMeltpoolDataset(
-                        encoded_clusters_location="process_parameters/encoded_clusters_iso10.npy",
+                        encoded_clusters_location="process_parameters/encoded_10000clusters_iso10"
+                                                  ".npy",
                         target_latent_vectors_location="process_parameters/train_latent_vectors.pt",
                         index_location="process_parameters/train_data_index_map.pkl",
-                        cluster_map_location="process_parameters/train_cluster_mapping.txt"
+                        cluster_map_location="process_parameters/train_cluster_mapping.npy"
                     )
                     val_dataset = KMeansMeltpoolDataset(
-                        encoded_clusters_location="process_parameters/encoded_clusters_iso10.npy",
+                        encoded_clusters_location="process_parameters/encoded_10000clusters_iso10"
+                                                  ".npy",
                         target_latent_vectors_location="process_parameters/val_latent_vectors.pt",
                         index_location="process_parameters/val_data_index_map.pkl",
-                        cluster_map_location="process_parameters/val_cluster_mapping.txt"
+                        cluster_map_location="process_parameters/val_cluster_mapping.npy"
                     )
                 else:
                     train_dataset = MeltpoolDataset(
@@ -438,10 +440,10 @@ if __name__ == "__main__":
         if nn_type == 'lstm':
             if args.kmeans:
                 test_dataset = KMeansMeltpoolDataset(
-                    encoded_clusters_location="process_parameters/encoded_clusters_iso10.npy",
+                    encoded_clusters_location="process_parameters/encoded_10000clusters_iso10.npy",
                     target_latent_vectors_location="process_parameters/test_latent_vectors.pt",
                     index_location="process_parameters/test_data_index_map.pkl",
-                    cluster_map_location="process_parameters/test_cluster_mapping.txt"
+                    cluster_map_location="process_parameters/test_cluster_mapping.npy"
                 )
             else:
                 test_dataset = MeltpoolDataset(
