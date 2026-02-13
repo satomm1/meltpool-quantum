@@ -863,7 +863,7 @@ if __name__ == "__main__":
         verifier.verify_encoding(idx, set='train')
 
     print("evaluating val")
-    random_indices = [439, 10000, 20000, 20670, 45000, 77519]
+    random_indices = [439, 10000, 20000, 20670, 45000, 77519, 103128]
     for idx in random_indices:
         verifier.verify_encoding(idx, set='val')
     print("evaluating test")
