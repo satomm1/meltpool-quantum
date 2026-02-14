@@ -301,6 +301,9 @@ if __name__ == "__main__":
     # num_pps = args.num_pps
     resume_training = args.resume
 
+    # Set torch seed for reproducibility
+    torch.manual_seed(42)
+
     if args.nn_type == 'nn':
         PP_TO_USE = PP_TO_USE_7
     elif args.nn_type == 'lstm':
@@ -469,7 +472,7 @@ if __name__ == "__main__":
             data_type='classical',
             merged=True if nn_type == 'nn' else False
         )
-    test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=True)
+    test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=False)
 
     # Load the trained model for evaluation
     load_model(model, best_model_path)
