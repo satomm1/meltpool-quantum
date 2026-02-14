@@ -232,10 +232,11 @@ class EncodePPs:
                                           mode=mode,
                                           dtype='float32',
                                           shape=(int(self.val_size * dataset_multiple), self.encoding_size))
-                self.val_array = np.memmap(filename=test_file,
-                                           mode=mode,
-                                           dtype='float32',
-                                           shape=(int(self.test_size * dataset_multiple), self.encoding_size))
+                self.test_array = np.memmap(filename=test_file,
+                                            mode=mode,
+                                            dtype='float32',
+                                            shape=(int(self.test_size * dataset_multiple),
+                                                   self.encoding_size))
 
     def _load_npy_array(self, name, size, dataset_multiple):
         """
@@ -284,8 +285,9 @@ class EncodePPs:
                 mode=mode,
                 dtype='float32',
                 shape=(int(size * dataset_multiple), self.encoding_size))
-        except:
-            raise FileNotFoundError("Train memmap file not found. Cannot resume.")
+        except Exception as e:
+            # Raise a clear error mentioning which memmap failed to load
+            raise FileNotFoundError(f"Memmap file '{name}' could not be opened (mode={mode}): {e}")
         return mmap
 
     def _load_mean_std_values(self):
@@ -513,8 +515,9 @@ class EncodePPs:
             status_data[f'{other_set}_current_index'] = existing_status_data.get(
                 f'{other_set}_current_index', 0)
 
-        with open(status_file, 'wb') as status_file:
-            pickle.dump(status_data, status_file)
+        # Write the updated status_data back to disk
+        with open(status_file, 'wb') as status_f:
+            pickle.dump(status_data, status_f)
 
         # Save the current state of the array/memmap as well
         if self.merge:
