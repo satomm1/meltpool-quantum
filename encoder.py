@@ -317,7 +317,6 @@ class SimulatorProcessParameterEncoder(ProcessParameterEncoder):
         parameters = self._reformat_parameters(parameters)
 
         results = []
-        t1 = time.time()
         for param_set in parameters:
             # First ensure the parameters are the correct length
             self._verify_param_length(param_set)
@@ -328,9 +327,6 @@ class SimulatorProcessParameterEncoder(ProcessParameterEncoder):
             # Compute the expectation values of the observables using the Estimator
             result = self.estimator.run([(bound_circuit, self.observables, [])]).result()
             results.append(result[0].data.evs)  # Append the expectation values to the results list
-            print(result[0].metadata['simulator_metadata']['time_taken_execute'])
-        t2 = time.time()
-        print("Total time: ", t2 - t1)
         return results
 
 
