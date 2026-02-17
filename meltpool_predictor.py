@@ -11,7 +11,7 @@ import matplotlib.pyplot as plt
 import argparse
 
 from unet import ConvAutoencoder
-from torch_meltpool_datasets import MeltpoolDataset, KMeansMeltpoolDataset
+from torch_meltpool_datasets import MeltpoolDataset, KMeansMeltpoolDataset, MeltpoolDatasetSampled
 from utils import *
 
 # device
@@ -28,7 +28,7 @@ class MeltpoolLSTM(nn.Module):
     """
 
     def __init__(self, num_parameters, latent_dim, lstm_hidden_size=256, lstm_num_layers=2,
-                 dropout_prob=0.2):
+                 dropout_prob=0.2, uncertainty_estimation=False):
         """
         Args:
             num_parameters (int): The number of features in the input sequence (e.g.,
@@ -37,6 +37,8 @@ class MeltpoolLSTM(nn.Module):
             lstm_hidden_size (int): The number of features in the LSTM hidden state.
             lstm_num_layers (int): The number of stacked LSTM layers.
             dropout_prob (float): Dropout probability for regularization.
+            uncertainty_estimation (bool): If True, the model will also take the number of shots
+                                            as an additional input feature for uncertainty estimation.
         """
         super(MeltpoolLSTM, self).__init__()
 
@@ -44,11 +46,15 @@ class MeltpoolLSTM(nn.Module):
         self.latent_dim = latent_dim
         self.lstm_hidden_size = lstm_hidden_size
         self.lstm_num_layers = lstm_num_layers
+        self.uncertainty_estimation = uncertainty_estimation
 
         # The LSTM layer processes the input sequence.
         # batch_first=True means the input tensors will have shape (batch, seq, feature)
+        lstm_input_size = self.num_parameters
+        if self.uncertainty_estimation:
+            lstm_input_size += 1  # Add an extra feature for number of shots
         self.lstm = nn.LSTM(
-            input_size=num_parameters,
+            input_size=lstm_input_size,
             hidden_size=lstm_hidden_size,
             num_layers=lstm_num_layers,
             batch_first=True,  # This is crucial for easier data handling!
@@ -63,7 +69,19 @@ class MeltpoolLSTM(nn.Module):
 
         # The final fully-connected layer that maps the LSTM's output
         # to the desired latent vector dimension.
-        self.regressor_head = nn.Linear(lstm_hidden_size, latent_dim)
+        output_dim = self.latent_dim
+        if self.uncertainty_estimation:
+            output_dim *= 2  # If estimating uncertainty, output both mean and variance
+        self.regressor_head = nn.Linear(lstm_hidden_size, output_dim)
+        self._init_regressor_head()
+
+    def _init_regressor_head(self):
+        """
+        Initialize the weights of the regressor head using Xavier initialization.
+        """
+        nn.init.xavier_uniform_(self.regressor_head.weight)
+        if self.regressor_head.bias is not None:
+            nn.init.zeros_(self.regressor_head.bias)
 
     def forward(self, x):
         """
@@ -100,8 +118,24 @@ class MeltpoolNN(nn.Module):
     all inputs at once rather than sequentially (like a RNN).
     """
 
-    def __init__(self, input_size, latent_dim, num_layers=5, hidden_size=1024, dropout_prob=0.2):
+    def __init__(self, input_size, latent_dim, num_layers=5, hidden_size=1024, dropout_prob=0.2,
+                 uncertainty_estimation=False):
+        """
+        Args:
+            input_size (int): The number of features in the input nn input
+            latent_dim (int): The dimension of the target 1D latent vector (e.g., 512).
+            hidden_size (int): The number of features in the hidden layers.
+            num_layers (int): The number of hidden layers in the feed-forward network.
+            dropout_prob (float): Dropout probability for regularization.
+            uncertainty_estimation (bool): If True, the model will also take the number of shots
+                                            as an additional input feature for uncertainty estimation.
+        """
         super(MeltpoolNN, self).__init__()
+        self.latent_dim = latent_dim
+
+        if uncertainty_estimation:
+            input_size += 1  # Add an extra feature for number of shots
+
         # Dynamically build a feed-forward predictor with `num_layers` hidden layers.
         layers = []
         for i in range(num_layers):
@@ -116,9 +150,26 @@ class MeltpoolNN(nn.Module):
                 layers.append(nn.Dropout(dropout_prob))
 
         # Final layer maps to the latent dimension
-        layers.append(nn.Linear(hidden_size, latent_dim))
+        output_dim = latent_dim
+        if uncertainty_estimation:
+            output_dim *= 2  # If estimating uncertainty, output both mean and variance
+
+        layers.append(nn.Linear(hidden_size, output_dim))
 
         self.predictor = nn.Sequential(*layers)
+
+        # Initialize weights of the model
+        self._init_weights()
+
+    def _init_weights(self):
+        """
+        Initialize weights of the model using Xavier initialization for linear layers.
+        """
+        for m in self.modules():
+            if isinstance(m, nn.Linear):
+                nn.init.xavier_uniform_(m.weight)
+                if m.bias is not None:
+                    nn.init.zeros_(m.bias)
 
     def forward(self, x):
         # Expect input shape: (batch_size, input_size)
@@ -128,7 +179,8 @@ def train_network(model, criterion, optimizer, train_loader, val_loader, num_epo
                   start_from_checkpoint=False,
                   checkpoint_path="checkpoints/lstm_checkpoint.pth",
                   best_model_path="models/lstm_best.pth",
-                  log_dir="runs/lstm_experiment"):
+                  log_dir="runs/lstm_experiment",
+                  uncertainty=False):
 
     # Initialize TensorBoard writer
     writer = SummaryWriter(log_dir)
@@ -174,7 +226,13 @@ def train_network(model, criterion, optimizer, train_loader, val_loader, num_epo
             target = target.to(DEVICE)
             optimizer.zero_grad()
             outputs = model(pp)
-            loss = criterion(outputs, target)
+            if uncertainty:
+                mean = outputs[:, :model.latent_dim]
+                log_var = outputs[:, model.latent_dim:]
+                var = torch.exp(log_var)
+                loss = criterion(mean, target, var)
+            else:
+                loss = criterion(outputs, target)
             loss.backward()
             optimizer.step()
             train_loss += loss.item()
@@ -188,7 +246,13 @@ def train_network(model, criterion, optimizer, train_loader, val_loader, num_epo
                 pp = pp.to(DEVICE)
                 target = target.to(DEVICE)
                 outputs = model(pp)
-                loss = criterion(outputs, target)
+                if uncertainty:
+                    mean = outputs[:, :model.latent_dim]
+                    log_var = outputs[:, model.latent_dim:]
+                    var = torch.exp(log_var)
+                    loss = criterion(mean, target, var)
+                else:
+                    loss = criterion(outputs, target)
                 val_loss += loss.item()
 
         # Logging
@@ -226,7 +290,8 @@ def train_network(model, criterion, optimizer, train_loader, val_loader, num_epo
     writer.close()
     return model
 
-def test_network(model, criterion, test_loader):
+
+def test_network(model, criterion, test_loader, uncertainty=False):
     model.eval()
     test_loss = 0.0
     with torch.no_grad():
@@ -235,7 +300,13 @@ def test_network(model, criterion, test_loader):
             pp = pp.to(DEVICE)
             target = target.to(DEVICE)
             outputs = model(pp)
-            loss = criterion(outputs, target)
+            if uncertainty:
+                mean = outputs[:, :model.latent_dim]
+                log_var = outputs[:, model.latent_dim:]
+                var = torch.exp(log_var)
+                loss = criterion(mean, target, var)
+            else:
+                loss = criterion(outputs, target)
             test_loss += loss.item()
 
     avg_test_loss = test_loss / len(test_loader)
@@ -287,6 +358,8 @@ if __name__ == "__main__":
     parser.add_argument('--kmeans', action='store_true', help='If set, use k-means clustered inputs instead of raw process parameters')
     parser.add_argument('--test_only', action='store_true', help='If set, only run the test phase using a pre-trained model')
     parser.add_argument('--show_decoded', action='store_true', help='If set, display reconstructed meltpool images after testing')
+    parser.add_argument('--uncertainty', action='store_true',
+                        help='If set, the model will also estimate uncertainty by taking number of shots as an additional input and outputting both mean and variance')
     args = parser.parse_args()
 
     # Hyperparameters
@@ -300,6 +373,7 @@ if __name__ == "__main__":
     nn_type = args.nn_type
     # num_pps = args.num_pps
     resume_training = args.resume
+    uncertainty = args.uncertainty
 
     # Set torch seed for reproducibility
     torch.manual_seed(42)
@@ -333,7 +407,8 @@ if __name__ == "__main__":
             latent_dim=latent_dim,
             lstm_hidden_size=lstm_hidden_size,
             lstm_num_layers=lstm_num_layers,
-            dropout_prob=dropout_prob
+            dropout_prob=dropout_prob,
+            uncertainty_estimation=uncertainty
         ).to(DEVICE)
     else:  # nn_type == 'nn':
         model = MeltpoolNN(
@@ -341,11 +416,20 @@ if __name__ == "__main__":
             latent_dim=latent_dim,
             num_layers=lstm_num_layers,
             hidden_size=lstm_hidden_size,
-            dropout_prob=dropout_prob
+            dropout_prob=dropout_prob,
+            uncertainty_estimation=uncertainty
         ).to(DEVICE)
 
-    criterion = nn.MSELoss()
+    if uncertainty:
+        criterion = nn.GaussianNLLLoss()
+    else:
+        criterion = nn.MSELoss()
     best_model_path = f"models/{args.name}_best.pth"
+
+    if uncertainty:
+        MeltpoolDatasetClass = MeltpoolDatasetSampled
+    else:
+        MeltpoolDatasetClass = MeltpoolDataset
 
     if not args.test_only:
         # Get train and validation datasets/dataloaders
@@ -369,14 +453,14 @@ if __name__ == "__main__":
                         cluster_map_location="process_parameters/val_cluster_mapping.npy"
                     )
                 else:
-                    train_dataset = MeltpoolDataset(
+                    train_dataset = MeltpoolDatasetClass(
                         data_location="./process_parameters/train_data_quantum_subsetiso10.mmap",
                         target_latent_vectors_location="./process_parameters/train_latent_vectors.pt",
                         index_location="./process_parameters/train_data_index_map_subsetiso10.pkl",
                         data_type='quantum',
                         merged=False
                     )
-                    val_dataset = MeltpoolDataset(
+                    val_dataset = MeltpoolDatasetClass(
                         data_location="./process_parameters/val_data_quantum_subsetiso10.mmap",
                         target_latent_vectors_location="./process_parameters/val_latent_vectors.pt",
                         index_location="./process_parameters/val_data_index_map_subsetiso10.pkl",
@@ -386,14 +470,14 @@ if __name__ == "__main__":
             elif nn_type == 'nn':
                 # Create datasets and dataloaders for the NN model
                 # (This dataset has only one row per sample since NN doesn't use sequences)
-                train_dataset = MeltpoolDataset(
+                train_dataset = MeltpoolDatasetClass(
                     data_location="./process_parameters/train_data_quantum_subset7_50.npy",
                     target_latent_vectors_location="./process_parameters/train_latent_vectors.pt",
                     index_location="./process_parameters/train_data_index_map_subset7_50.pkl",
                     data_type='quantum',
                     merged=True
                 )
-                val_dataset = MeltpoolDataset(
+                val_dataset = MeltpoolDatasetClass(
                     data_location="./process_parameters/val_data_quantum_subset7_50.npy",
                     target_latent_vectors_location="./process_parameters/val_latent_vectors.pt",
                     index_location="./process_parameters/val_data_index_map_subset7_50.pkl",
@@ -435,7 +519,8 @@ if __name__ == "__main__":
             start_from_checkpoint=resume_training,
             checkpoint_path=f"checkpoints/{nn_type}_checkpoint.pth",
             best_model_path=best_model_path,
-            log_dir=log_dir
+            log_dir=log_dir,
+            uncertainty=uncertainty
         )
 
     # Get test dataset/dataloaders
@@ -449,7 +534,7 @@ if __name__ == "__main__":
                     cluster_map_location="process_parameters/test_cluster_mapping.npy"
                 )
             else:
-                test_dataset = MeltpoolDataset(
+                test_dataset = MeltpoolDatasetClass(
                     data_location="./process_parameters/test_data_quantum_subsetiso10.mmap",
                     target_latent_vectors_location="./process_parameters/test_latent_vectors.pt",
                     index_location="./process_parameters/test_data_index_map_subsetiso10.pkl",
@@ -457,7 +542,7 @@ if __name__ == "__main__":
                     merged=False
                 )
         else:  # nn_type == 'nn':
-            test_dataset = MeltpoolDataset(
+            test_dataset = MeltpoolDatasetClass(
                 data_location="./process_parameters/test_data_quantum_subset7_50.npy",
                 target_latent_vectors_location="./process_parameters/test_latent_vectors.pt",
                 index_location="./process_parameters/test_data_index_map_subset7_50.pkl",
@@ -477,7 +562,7 @@ if __name__ == "__main__":
     # Load the trained model for evaluation
     load_model(model, best_model_path)
     # Test the model
-    test_network(model, criterion, test_loader)
+    test_network(model, criterion, test_loader, uncertainty=uncertainty)
 
     if args.show_decoded:
         # Load the pre-trained decoder
