@@ -1,6 +1,6 @@
 from encoder import SimulatorProcessParameterEncoder
 
-from sklearn.cluster import KMeans
+from sklearn.cluster import MiniBatchKMeans
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
@@ -25,7 +25,7 @@ class ClusterParameters:
         self.xypt_directory = xypt_directory  # Location of the XYPT data files
         self.pp_directory = pp_directory  # Location of the process parameters files
         self.max_samples = max_samples  # Maximum number of samples to process
-        self.data = np.zeros((max_samples, len(PP_TO_USE)))  # Preallocate data array
+        self.data = None  # np.zeros((max_samples, len(PP_TO_USE)))  # Preallocate data array
 
         self._load_process_parameters()
 
@@ -43,8 +43,9 @@ class ClusterParameters:
 
         print(f"\r\nClustering {self.data.shape[0]} samples into {n_clusters} clusters...")
         t1 = time.time()
-        kmeans = KMeans(n_clusters=n_clusters, random_state=42, verbose=1)
-        kmeans.fit(self.data)
+        kmeans = MiniBatchKMeans(n_clusters=n_clusters, random_state=42, verbose=1,
+                                 batch_size=4096 * 24)
+        kmeans = kmeans.fit(self.data)
         t2 = time.time()
         print(f"Clustering completed in {t2 - t1:.2f} seconds.")
 
@@ -89,50 +90,24 @@ class ClusterParameters:
         Returns:
             None
         """
-        # Read the txt file containing layer_num,image_num for the subset of samples
-        subset_file = os.path.join(self.pp_directory, "train_indices_subset20.txt")
-        subset = np.loadtxt(subset_file, dtype=int, delimiter=",")
+        # Classical process parameters
+        train_data_file = os.path.join(self.pp_directory, "train_data.mmap")
 
-        prev_layer_num = None
-        data = None
-        triggered_indexes = None
-        data_index = 0
-        for layer_num, image_num in subset:
+        # Load index file to get number of samples:
+        with open("./process_parameters/train_data_index_map.pkl", "rb") as f:
+            index_map = pickle.load(f)
+        num_samples = len(index_map)
+        train_data_shape = (num_samples * 50,
+                            len(PP_TO_USE))  # Each sample corresponds to 50 rows of data
+        full_data = np.memmap(train_data_file, dtype=np.float32, mode='r', shape=train_data_shape)
+        print(f"Loaded full memmap data with shape {full_data.shape} and dtype {full_data.dtype}")
 
-            if layer_num == 1 or layer_num == 5:
-                continue  # Skip layers 1 and 5
-
-            if layer_num != prev_layer_num:
-                prev_layer_num = layer_num
-                print(f"\r\nProcessing Layer {layer_num}")
-                print(f"Current data size: {data_index} samples")
-
-                # Get unique rows in self.data to reduce memory usage before loading new data
-                data_index = self._get_unique_rows(data_index)
-
-                file_path = os.path.join(self.xypt_directory, f"T500_3D_Scan_Strategies_fused_layer{layer_num:04d}.csv")
-                data = pd.read_csv(file_path, names=['X', 'Y', 'P', 'T'])
-
-                data, triggered_indexes = compute_all_pp(data)
-
-            idx = triggered_indexes[image_num]
-            row_data = self._extract_row_data(data, idx, PP_TO_USE)
-
-            self.data[data_index:data_index + row_data.shape[0], :] = row_data
-            data_index += row_data.shape[0]
-
-            if data_index >= self.data.shape[0]:
-                print(f"\r\nReached maximum of {self.max_samples} samples for clustering.")
-                return  # Only process  samples for clustering
-
-        # After processing all samples, get unique rows one last time to reduce memory usage
-        data_index = self._get_unique_rows(data_index)
-        # Trim self.data to the actual number of unique samples loaded
-        self.data = self.data[:data_index, :]
-        print(f"\r\nFinished loading process parameters. Total unique samples: {data_index}")
+        # Now get unique rows in full_data (since many rows may be identical)
+        self.data = np.unique(full_data, axis=0)
+        print(f"Extracted unique rows from memmap data. Unique data shape: {self.data.shape}")
 
     @staticmethod
-    def _extract_row_data(data, idx, pps_to_use, subsample=10):
+    def _extract_row_data(data, idx, pps_to_use, subsample=20):
         """
         Extract the row data from the data structure at the given index.
 
@@ -316,6 +291,7 @@ def _map_set_to_cluster(dataset: str, kmeans, pp_directory, xypt_directory):
         idx = triggered_indexes[image_num]
         row_data = data.iloc[max(0, idx - 49):idx + 1]
         row_data = row_data[PP_TO_USE].values
+        row_data = np.astype(row_data, np.float32)
 
         # Map each row of row_data to the closest cluster center and save the mapping to a file
         cluster_mapping = kmeans.predict(row_data)
