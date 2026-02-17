@@ -426,7 +426,7 @@ class EncodePPs:
                 quantum_row_data = np.zeros((row_data.shape[0], self.num_qubits * 3))
                 for i, row in enumerate(row_data):
                     # Use a small lookback to find identical previous rows and reuse their quantum result
-                    max_lookback = 25
+                    max_lookback = 40
                     found = False
                     for offset in range(1, max_lookback + 1):
                         prev_idx = i - offset
