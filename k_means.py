@@ -91,7 +91,7 @@ class ClusterParameters:
             None
         """
         # Classical process parameters
-        train_data_file = os.path.join(self.pp_directory, "train_data.mmap")
+        train_data_file = os.path.join(self.pp_directory, "train_data_normalized.mmap")
 
         # Load index file to get number of samples:
         with open("./process_parameters/train_data_index_map.pkl", "rb") as f:
@@ -101,6 +101,10 @@ class ClusterParameters:
                             len(PP_TO_USE))  # Each sample corresponds to 50 rows of data
         full_data = np.memmap(train_data_file, dtype=np.float32, mode='r', shape=train_data_shape)
         print(f"Loaded full memmap data with shape {full_data.shape} and dtype {full_data.dtype}")
+
+        # Round full_data to 3 decimal places to reduce the number of unique rows (since many
+        # rows may be identical)
+        full_data = np.round(full_data, decimals=3)
 
         # Now get unique rows in full_data (since many rows may be identical)
         self.data = np.unique(full_data, axis=0)
@@ -169,29 +173,12 @@ class ClusterEncoder:
         # Preallocate array for encoded clusters
         self.encoded_clusters = np.zeros((kmeans.n_clusters, self.num_qubits * 3), dtype=np.float32)
 
-        # Get mean/std values for the process parameters
-        self.mean_values = None
-        self.std_values = None
-        self._load_mean_std_values()
-
         # Create the quantum enocder
         self.alpha = alpha
         self.encoder = SimulatorProcessParameterEncoder(num_qubits=self.num_qubits,
                                                         num_pps=self.num_pps,
                                                         alpha=self.alpha,
                                                         num_blocks=self.num_blocks)
-
-    def _load_mean_std_values(self):
-        # Compute mean and std dev for each process parameter across all training files
-        # (Requires the processing from process_pp_files2.py to have already been completed)
-        if os.path.exists(os.path.join(self.data_processed_directory, 'pp_mean_std_values.pkl')):
-            # Load existing mean and std dev values
-            with open(os.path.join(self.data_processed_directory, 'pp_mean_std_values.pkl'), 'rb') as f:
-                mean_std_data = pickle.load(f)
-                self.mean_values = mean_std_data['mean_values']
-                self.std_values = mean_std_data['std_values']
-        else:
-            raise FileNotFoundError("Mean and std dev values file not found.")
 
     def encode_clusters(self):
         """
@@ -202,12 +189,6 @@ class ClusterEncoder:
         """
         i = 0
         for cluster_center in tqdm.tqdm(self.cluster_centers, desc="Encoding cluster centers"):
-            # Normalize the data so can be used for quantum rotations
-            for index, param in enumerate(PP_TO_USE):
-                mean = self.mean_values[param]
-                std = self.std_values[param]
-                cluster_center[index] = 2 * np.pi * np.tanh((cluster_center[index] - mean) / std / 3)  # 3-sigma normalization
-
             # Perform the encoding and store the result
             result = self.encoder.run_circuit(cluster_center)
             self.encoded_clusters[i, :] = result[0]
@@ -267,38 +248,20 @@ def _map_set_to_cluster(dataset: str, kmeans, pp_directory, xypt_directory):
     cluster_map = np.memmap(cluster_map_file, dtype=np.uint16, mode='w+',
                             shape=(num_data_points * 50,))
 
-    prev_layer_num = None
-    data = None
-    triggered_indexes = None
-    current_index = 0
-    for layer_num, image_num in indices:
+    data_file = os.path.join(pp_directory, f"{dataset}_data_normalized.mmap")
+    data_map = np.memmap(data_file, dtype=np.float32, mode='r',
+                         shape=(num_data_points * 50, len(PP_TO_USE)))
 
-        if layer_num == 1 or layer_num == 5:
-            continue  # Skip layers 1 and 5
+    # Iterate through the data points and map each one to its closest cluster center
+    for i in tqdm.tqdm(range(num_data_points * 50), desc=f"Mapping {dataset} data points to "
+                                                         f"clusters"):
+        data_point = data_map[i, :]
+        # Find the closest cluster center for this data point
+        closest_cluster = kmeans.predict(data_point.reshape(1, -1))[0]
+        cluster_map[i] = closest_cluster
 
-        if layer_num != prev_layer_num:
-            # Flush the memmap to save the current mapping before loading new data
-            cluster_map.flush()
-
-            prev_layer_num = layer_num
-            print(f"        Processing Layer {layer_num}")
-
-            file_path = os.path.join(xypt_directory, f"T500_3D_Scan_Strategies_fused_layer{layer_num:04d}.csv")
-            data = pd.read_csv(file_path, names=['X', 'Y', 'P', 'T'])
-
-            data, triggered_indexes = compute_all_pp(data)
-
-        idx = triggered_indexes[image_num]
-        row_data = data.iloc[max(0, idx - 49):idx + 1]
-        row_data = row_data[PP_TO_USE].values
-        row_data = np.astype(row_data, np.float32)
-
-        # Map each row of row_data to the closest cluster center and save the mapping to a file
-        cluster_mapping = kmeans.predict(row_data)
-
-        # Save the cluster mapping
-        cluster_map[current_index:current_index + cluster_mapping.shape[0]] = cluster_mapping
-        current_index += cluster_mapping.shape[0]
+        if (i + 1) % 100000 == 0:
+            cluster_map.flush()  # Flush the memmap every 100000 data points to ensure data is written to disk
 
     # Flush the memmap to ensure all data is written to disk
     cluster_map.flush()
