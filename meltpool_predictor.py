@@ -443,17 +443,17 @@ if __name__ == "__main__":
                 # Create datasets and dataloaders
                 if args.kmeans:
                     train_dataset = KMeansMeltpoolDataset(
-                        encoded_clusters_location=f"process_parameters/kmeans/"
-                                                  f"encoded_{args.num_cluster}clusters"
-                                                  f"{"_mb" if args.minibatch else ""}_iso10.npy",
+                        encoded_clusters_location=f"process_parameters/kmeans/encoded"
+                                                  f"_{args.num_cluster}clusters"
+                                                  f"{'_mb' if args.minibatch else ''}_iso10.npy",
                         target_latent_vectors_location="process_parameters/train_latent_vectors.pt",
                         index_location="process_parameters/train_data_index_map.pkl",
                         cluster_map_location="process_parameters/kmeans/train_cluster_mapping.npy"
                     )
                     val_dataset = KMeansMeltpoolDataset(
-                        encoded_clusters_location=f"process_parameters/kmeans/"
-                                                  f"encoded_{args.num_cluster}clusters"
-                                                  f"{"_mb" if args.minibatch else ""}_iso10.npy",
+                        encoded_clusters_location=f"process_parameters/kmeans/encoded"
+                                                  f"_{args.num_cluster}clusters"
+                                                  f"{'_mb' if args.minibatch else ''}_iso10.npy",
                         target_latent_vectors_location="process_parameters/val_latent_vectors.pt",
                         index_location="process_parameters/val_data_index_map.pkl",
                         cluster_map_location="process_parameters/kmeans/val_cluster_mapping.npy"
@@ -534,9 +534,9 @@ if __name__ == "__main__":
         if nn_type == 'lstm':
             if args.kmeans:
                 test_dataset = KMeansMeltpoolDataset(
-                    encoded_clusters_location=f"process_parameters/kmeans/"
-                                              f"encoded_{args.num_cluster}clusters"
-                                              f"{"_mb" if args.minibatch else ""}_iso10.npy",
+                    encoded_clusters_location=f"process_parameters/kmeans/encoded"
+                                              f"_{args.num_cluster}clusters"
+                                              f"{'_mb' if args.minibatch else ''}_iso10.npy",
                     target_latent_vectors_location="process_parameters/test_latent_vectors.pt",
                     index_location="process_parameters/test_data_index_map.pkl",
                     cluster_map_location="process_parameters/kmeans/test_cluster_mapping.npy"
