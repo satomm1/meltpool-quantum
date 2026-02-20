@@ -1,6 +1,6 @@
 from encoder import SimulatorProcessParameterEncoder
 
-from sklearn.cluster import MiniBatchKMeans
+from sklearn.cluster import MiniBatchKMeans, KMeans
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
@@ -21,11 +21,11 @@ class ClusterParameters:
     quantum encodings that need to be performed.
     """
 
-    def __init__(self, xypt_directory, pp_directory, max_samples=1630000):
+    def __init__(self, xypt_directory, pp_directory, minibatch=False):
         self.xypt_directory = xypt_directory  # Location of the XYPT data files
         self.pp_directory = pp_directory  # Location of the process parameters files
-        self.max_samples = max_samples  # Maximum number of samples to process
-        self.data = None  # np.zeros((max_samples, len(PP_TO_USE)))  # Preallocate data array
+        self.minibatch = minibatch  # Whether to use MiniBatchKMeans for clustering (if False, will use KMeans)
+        self.data = None  # Preallocate data array
 
         self._load_process_parameters()
 
@@ -35,6 +35,7 @@ class ClusterParameters:
 
         Args:
             n_clusters: Number of clusters to form (int)
+            save: Whether to save the fitted KMeans model to a file (bool)
         Returns:
             KMeans object after fitting the data
         """
@@ -43,15 +44,22 @@ class ClusterParameters:
 
         print(f"\r\nClustering {self.data.shape[0]} samples into {n_clusters} clusters...")
         t1 = time.time()
-        kmeans = MiniBatchKMeans(n_clusters=n_clusters, random_state=42, verbose=1,
-                                 batch_size=4096 * 24)
+        if self.minibatch:
+            kmeans = MiniBatchKMeans(n_clusters=n_clusters, random_state=42, verbose=1,
+                                     batch_size=4096 * 24)
+        else:
+            kmeans = KMeans(n_clusters=n_clusters, random_state=42, verbose=1)
         kmeans = kmeans.fit(self.data)
         t2 = time.time()
         print(f"Clustering completed in {t2 - t1:.2f} seconds.")
 
         # Save the KMeans Model
         if save:
-            model_path = os.path.join(self.pp_directory, f"kmeans_{n_clusters}_clusters.pkl")
+            kmeans_dir = os.path.join(self.pp_directory, "kmeans")
+            os.makedirs(kmeans_dir, exist_ok=True)
+
+            model_path = os.path.join(kmeans_dir,
+                                      f"kmeans{"mb" if self.minibatch else ""}_{n_clusters}_clusters.pkl")
             with open(model_path, 'wb') as f:
                 pickle.dump(kmeans, f)
             print(f"KMeans model saved to {model_path}")
@@ -158,10 +166,15 @@ class ClusterEncoder:
     Encodes the cluster centers into quantum circuits for further processing.
     """
 
-    def __init__(self, kmeans_path, num_blocks=1, data_processed_directory="./process_parameters/", alpha=1.0):
+    def __init__(self, kmeans_path, num_blocks=1,
+                 data_processed_directory="./process_parameters/",
+                 alpha=1.0,
+                 minibatch=False):
+
         with open(kmeans_path, 'rb') as f:
             kmeans = pickle.load(f)
         self.cluster_centers = kmeans.cluster_centers_
+        self.minibatch = minibatch
 
         self.data_processed_directory = data_processed_directory
 
@@ -195,36 +208,44 @@ class ClusterEncoder:
             i += 1
 
         # Save the encoded clusters to a .npy file
-        encoded_file = os.path.join(self.data_processed_directory,
-                                    f"encoded_{len(self.cluster_centers)}clusters_iso{self.num_pps}.npy")
+        kmeans_dir = os.path.join(self.data_processed_directory, "kmeans")
+        encoded_file = os.path.join(kmeans_dir,
+                                    f"encoded_{len(self.cluster_centers)}clusters"
+                                    f"{"_mb" if self.minibatch else ""}_iso{self.num_pps}.npy")
         np.save(encoded_file, self.encoded_clusters)
         print(f"Encoded clusters saved to {encoded_file}")
 
 
-def map_data_to_clusters(kmeans, pp_directory, xypt_directory):
+def map_data_to_clusters(kmeans, pp_directory):
     """
     Creates a file that contains a map from each datapoint to its closest cluster center.
     Used in a pytorch Dataset to quickly load the correct encoded cluster center for each
     data point during training.
+
+    Args:
+        kmeans: Fitted KMeans object containing the cluster centers
+        pp_directory: Directory where the process parameters data is stored
 
     Returns:
         None
     """
     print("Mapping data points to closest cluster centers (this may take a while)...")
     print("    Beginning with train set...")
-    _map_set_to_cluster('train', kmeans, pp_directory, xypt_directory)
+    _map_set_to_cluster('train', kmeans, pp_directory)
     print("    Beginning with val set...")
-    _map_set_to_cluster('val', kmeans, pp_directory, xypt_directory)
+    _map_set_to_cluster('val', kmeans, pp_directory)
     print("    Beginning with test set...")
-    _map_set_to_cluster('test', kmeans, pp_directory, xypt_directory)
+    _map_set_to_cluster('test', kmeans, pp_directory)
 
 
-def _map_set_to_cluster(dataset: str, kmeans, pp_directory, xypt_directory):
+def _map_set_to_cluster(dataset: str, kmeans, pp_directory):
     """
     Maps a set of data points to their closest cluster centers.
 
     Args:
         dataset: Name of the set to map (e.g., "train", "val", "test")
+        kmeans: Fitted KMeans object containing the cluster centers
+        pp_directory: Directory where the process parameters data is stored
     Returns:
         None
     """
@@ -242,7 +263,8 @@ def _map_set_to_cluster(dataset: str, kmeans, pp_directory, xypt_directory):
 
     # Prepare to save the mapping from each data point to its closest cluster center
     # We will write to a numpy memmap file for efficient storage and read access
-    cluster_map_file = os.path.join(pp_directory, f"{dataset}_cluster_mapping.npy")
+    kmeans_dir = os.path.join(pp_directory, "kmeans")
+    cluster_map_file = os.path.join(kmeans_dir, f"{dataset}_cluster_mapping.npy")
 
     # Note: uint16 works as long as num_clusters <= 65535, which is the case for our clustering
     cluster_map = np.memmap(cluster_map_file, dtype=np.uint16, mode='w+',
@@ -252,13 +274,13 @@ def _map_set_to_cluster(dataset: str, kmeans, pp_directory, xypt_directory):
     data_map = np.memmap(data_file, dtype=np.float32, mode='r',
                          shape=(num_data_points * 50, len(PP_TO_USE)))
 
-    # Iterate through the data points and map each one to its closest cluster center
-    for i in tqdm.tqdm(range(num_data_points * 50), desc=f"Mapping {dataset} data points to "
+    # Iterate through the data points (50 at a time) and map each one to its closest cluster center
+    for i in tqdm.tqdm(range(num_data_points), desc=f"Mapping {dataset} data points to "
                                                          f"clusters"):
-        data_point = data_map[i, :]
+        data_point = data_map[i * 50:(i + 1) * 50, :]
         # Find the closest cluster center for this data point
-        closest_cluster = kmeans.predict(data_point.reshape(1, -1))[0]
-        cluster_map[i] = closest_cluster
+        closest_clusters = kmeans.predict(data_point)
+        cluster_map[i * 50:(i + 1) * 50] = closest_clusters
 
         if (i + 1) % 100000 == 0:
             cluster_map.flush()  # Flush the memmap every 100000 data points to ensure data is written to disk
@@ -276,24 +298,29 @@ if __name__ == "__main__":
     parser.add_argument("--encode", action="store_true", help="Whether to encode the cluster centers into quantum circuits")
     parser.add_argument('--map', action="store_true",
                         help="Whether to map each data point to its closest cluster center and save the mapping to a file")
+    parser.add_argument('--minibatch', action="store_true",
+                        help="Whether to use MiniBatchKMeans instead of KMeans for clustering (only applies if --kmeans is set)")
     args = parser.parse_args()
 
     xypt_directory = "./process_parameters/XYPT_commands"
     pp_directory = "./process_parameters"
-    k_means_path = os.path.join(pp_directory, f"kmeans_{args.n_clusters}_clusters.pkl")
+    kmeans_directory = os.path.join(pp_directory, "kmeans")
+    k_means_path = os.path.join(kmeans_directory, f"kmeans{"mb" if args.minibatch else ""}"
+                                                  f"_{args.n_clusters}_clusters.pkl")
 
     np.random.seed(169846)
 
     if args.kmeans:
         print("Performing KMeans clustering of process parameters...")
-        clusterer = ClusterParameters(xypt_directory, pp_directory)
+        clusterer = ClusterParameters(xypt_directory, pp_directory, minibatch=args.minibatch)
         kmeans = clusterer.cluster(n_clusters=args.n_clusters, save=True)
         # clusterer.evaluate_clustering(kmeans)
 
     if args.encode:
         print("Performing quantum encoding of cluster centers...")
         # quantum encode the cluster centers
-        encoder = ClusterEncoder(k_means_path, num_blocks=1)
+        encoder = ClusterEncoder(k_means_path, num_blocks=1, data_processed_directory=pp_directory,
+                                 minibatch=args.minibatch)
         encoder.encode_clusters()
 
     if args.map:
@@ -303,4 +330,4 @@ if __name__ == "__main__":
         if os.path.exists(k_means_path):
             with open(k_means_path, 'rb') as f:
                 kmeans = pickle.load(f)
-            map_data_to_clusters(kmeans, pp_directory, xypt_directory)
+            map_data_to_clusters(kmeans, pp_directory)

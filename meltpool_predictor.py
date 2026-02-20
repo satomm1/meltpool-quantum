@@ -356,6 +356,10 @@ if __name__ == "__main__":
     parser.add_argument('--hidden_dim', type=int, default=256, help='Hidden dimension size for LSTM layers')
     parser.add_argument('--resume', action='store_true', help='If set, resume training from the last checkpoint')
     parser.add_argument('--kmeans', action='store_true', help='If set, use k-means clustered inputs instead of raw process parameters')
+    parser.add_argument('--num_clusters', type=int, default=10000,
+                        help='Number of clusters to use if --kmeans is set')
+    parser.add_argument('--minibatch', action='store_true',
+                        help='If set, use smaller batches for training to reduce memory usage (only applicable for LSTM model with quantum inputs)')
     parser.add_argument('--test_only', action='store_true', help='If set, only run the test phase using a pre-trained model')
     parser.add_argument('--show_decoded', action='store_true', help='If set, display reconstructed meltpool images after testing')
     parser.add_argument('--uncertainty', action='store_true',
@@ -439,18 +443,20 @@ if __name__ == "__main__":
                 # Create datasets and dataloaders
                 if args.kmeans:
                     train_dataset = KMeansMeltpoolDataset(
-                        encoded_clusters_location="process_parameters/encoded_10000clusters_iso10"
-                                                  ".npy",
+                        encoded_clusters_location=f"process_parameters/kmeans/"
+                                                  f"encoded_{args.num_cluster}clusters"
+                                                  f"{"_mb" if args.minibatch else ""}_iso10.npy",
                         target_latent_vectors_location="process_parameters/train_latent_vectors.pt",
                         index_location="process_parameters/train_data_index_map.pkl",
-                        cluster_map_location="process_parameters/train_cluster_mapping.npy"
+                        cluster_map_location="process_parameters/kmeans/train_cluster_mapping.npy"
                     )
                     val_dataset = KMeansMeltpoolDataset(
-                        encoded_clusters_location="process_parameters/encoded_10000clusters_iso10"
-                                                  ".npy",
+                        encoded_clusters_location=f"process_parameters/kmeans/"
+                                                  f"encoded_{args.num_cluster}clusters"
+                                                  f"{"_mb" if args.minibatch else ""}_iso10.npy",
                         target_latent_vectors_location="process_parameters/val_latent_vectors.pt",
                         index_location="process_parameters/val_data_index_map.pkl",
-                        cluster_map_location="process_parameters/val_cluster_mapping.npy"
+                        cluster_map_location="process_parameters/kmeans/val_cluster_mapping.npy"
                     )
                 else:
                     train_dataset = MeltpoolDatasetClass(
@@ -528,10 +534,12 @@ if __name__ == "__main__":
         if nn_type == 'lstm':
             if args.kmeans:
                 test_dataset = KMeansMeltpoolDataset(
-                    encoded_clusters_location="process_parameters/encoded_10000clusters_iso10.npy",
+                    encoded_clusters_location=f"process_parameters/kmeans/"
+                                              f"encoded_{args.num_cluster}clusters"
+                                              f"{"_mb" if args.minibatch else ""}_iso10.npy",
                     target_latent_vectors_location="process_parameters/test_latent_vectors.pt",
                     index_location="process_parameters/test_data_index_map.pkl",
-                    cluster_map_location="process_parameters/test_cluster_mapping.npy"
+                    cluster_map_location="process_parameters/kmeans/test_cluster_mapping.npy"
                 )
             else:
                 test_dataset = MeltpoolDatasetClass(
