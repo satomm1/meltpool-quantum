@@ -411,6 +411,8 @@ class SamplerEncodePP:
                 'val_current_index': 0,
                 'test_current_index': 0
             }
+            with open(status_file, 'wb') as f:
+                pickle.dump(status_data, f)
 
         if set_to_encode is None:
             set_to_encode = ['train', 'val', 'test']
@@ -497,10 +499,8 @@ class SamplerEncodePP:
                     x_counts = result[0]['x_counts']
                     y_counts = result[0]['y_counts']
                     z_counts = result[0]['z_counts']
-                    quantum_row_data[i][0] = x_counts
-                    quantum_row_data[i][1] = y_counts
-                    quantum_row_data[i][2] = z_counts
-
+                    quantum_row_data = self._dict_to_array(quantum_row_data, i, x_counts,
+                                                           y_counts, z_counts)
                 self._insert_into_array(dataset, current_index, row_data.shape[0], quantum_row_data)
                 current_index += row_data.shape[0]
 
@@ -536,6 +536,15 @@ class SamplerEncodePP:
         return file_to_process, set_size
 
     def _insert_into_array(self, dataset, current_index, num_rows, row_data):
+        if dataset == 'train':
+            array = self.train_array
+        elif dataset == 'val':
+            array = self.val_array
+        else:  # test
+            array = self.test_array
+        array[current_index:current_index + row_data.shape[0], :, :] = row_data
+
+    def _dict_to_array(self, quantum_row_array, current_index, x_counts, y_counts, z_counts):
         """
         Insert the given row data into the specified array at the current index.
 
@@ -545,13 +554,16 @@ class SamplerEncodePP:
             num_rows: The number of rows of data to insert (int)
             row_data: The row data to insert (np.ndarray)
         """
-        if dataset == 'train':
-            array = self.train_array
-        elif dataset == 'val':
-            array = self.val_array
-        else:  # test
-            array = self.test_array
-        array[current_index:current_index + row_data.shape[0], :, :] = row_data
+        for binary_key, count in x_counts.items():
+            state_index = int(binary_key, 2)
+            quantum_row_array[current_index][0][state_index] = count
+        for binary_key, count in y_counts.items():
+            state_index = int(binary_key, 2)
+            quantum_row_array[current_index][1][state_index] = count
+        for binary_key, count in z_counts.items():
+            state_index = int(binary_key, 2)
+            quantum_row_array[current_index][2][state_index] = count
+        return quantum_row_array
 
     def _save_status_and_array(self, dataset, status_data, status_file):
         """
@@ -940,6 +952,8 @@ if __name__ == "__main__":
                         help='Which sets to encode (default: all)')
     parser.add_argument('--num_shots', type=int, default=4096,
                         help='Number of shots to use for the quantum encoding (default: 4096)')
+    parser.add_argument('--restart', action='store_true',
+                        help='Whether to restart the encoding from scratch, ignoring any previously saved progress (default: False)')
     args = parser.parse_args()
 
     if args.xypt_eil:
@@ -957,7 +971,8 @@ if __name__ == "__main__":
                                  subset_percent=args.subset_percent,
                                  add_more=args.add_more,
                                  xypt_directory=xypt_directory,
-                                 num_shots=args.num_shots)
+                                 num_shots=args.num_shots,
+                                 resume=not args.restart)
 
     if args.encode:
         # Perform the encoding and save the results to the appropriate arrays/memmaps and files

@@ -534,8 +534,8 @@ class SimulatorSamplerProcessParameterEncoder(SamplerProcessParameterEncoder):
             job = self.sampler.run(pub_list)
         job_result = job.result()
         t2 = time.time()
-        print("Total time:", t2 - t1)
-        print("Execution time:", job_result[0].metadata['simulator_metadata']['time_taken_execute'])
+        # print("Total time:", t2 - t1)
+        # print("Execution time:", job_result[0].metadata['simulator_metadata']['time_taken_execute'])
 
         # Now separate the results for each x/y/z observable and for each set of parameters
         results = self._process_results(job_result)
