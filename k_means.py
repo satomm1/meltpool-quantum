@@ -216,7 +216,7 @@ class ClusterEncoder:
         print(f"Encoded clusters saved to {encoded_file}")
 
 
-def map_data_to_clusters(kmeans, pp_directory):
+def map_data_to_clusters(kmeans, pp_directory, num_clusters=10000):
     """
     Creates a file that contains a map from each datapoint to its closest cluster center.
     Used in a pytorch Dataset to quickly load the correct encoded cluster center for each
@@ -225,6 +225,7 @@ def map_data_to_clusters(kmeans, pp_directory):
     Args:
         kmeans: Fitted KMeans object containing the cluster centers
         pp_directory: Directory where the process parameters data is stored
+            num_clusters: Number of clusters in the KMeans model
 
     Returns:
         None
@@ -238,7 +239,7 @@ def map_data_to_clusters(kmeans, pp_directory):
     _map_set_to_cluster('test', kmeans, pp_directory)
 
 
-def _map_set_to_cluster(dataset: str, kmeans, pp_directory):
+def _map_set_to_cluster(dataset: str, kmeans, pp_directory, num_clusters=10000):
     """
     Maps a set of data points to their closest cluster centers.
 
@@ -264,10 +265,15 @@ def _map_set_to_cluster(dataset: str, kmeans, pp_directory):
     # Prepare to save the mapping from each data point to its closest cluster center
     # We will write to a numpy memmap file for efficient storage and read access
     kmeans_dir = os.path.join(pp_directory, "kmeans")
-    cluster_map_file = os.path.join(kmeans_dir, f"{dataset}_cluster_mapping.npy")
+    cluster_map_file = os.path.join(kmeans_dir, f"{dataset}_{num_clusters}cluster_mapping.npy")
+
+    if num_clusters <= 65535:
+        dtype = np.uint16  # Use uint16 if number of clusters is less than or equal to 65535
+    else:
+        dtype = np.uint32  # Use uint32 if number of clusters exceeds 65535
 
     # Note: uint16 works as long as num_clusters <= 65535, which is the case for our clustering
-    cluster_map = np.memmap(cluster_map_file, dtype=np.uint16, mode='w+',
+    cluster_map = np.memmap(cluster_map_file, dtype=dtype, mode='w+',
                             shape=(num_data_points * 50,))
 
     data_file = os.path.join(pp_directory, f"{dataset}_data_normalized.mmap")
@@ -330,4 +336,4 @@ if __name__ == "__main__":
         if os.path.exists(k_means_path):
             with open(k_means_path, 'rb') as f:
                 kmeans = pickle.load(f)
-            map_data_to_clusters(kmeans, pp_directory)
+            map_data_to_clusters(kmeans, pp_directory, args.n_clusters)
