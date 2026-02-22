@@ -21,13 +21,13 @@ class ClusterParameters:
     quantum encodings that need to be performed.
     """
 
-    def __init__(self, xypt_directory, pp_directory, minibatch=False):
+    def __init__(self, xypt_directory, pp_directory, minibatch=False, round_decimals=3):
         self.xypt_directory = xypt_directory  # Location of the XYPT data files
         self.pp_directory = pp_directory  # Location of the process parameters files
         self.minibatch = minibatch  # Whether to use MiniBatchKMeans for clustering (if False, will use KMeans)
         self.data = None  # Preallocate data array
 
-        self._load_process_parameters()
+        self._load_process_parameters(round_decimals=round_decimals)
 
     def cluster(self, n_clusters=10000, save=True):
         """
@@ -91,7 +91,7 @@ class ClusterParameters:
         plt.ylabel("Frequency")
         plt.show()
 
-    def _load_process_parameters(self):
+    def _load_process_parameters(self, round_decimals=3):
         """
         Looks at the subset of samples and loads the corresponding process parameters.
 
@@ -112,7 +112,7 @@ class ClusterParameters:
 
         # Round full_data to 3 decimal places to reduce the number of unique rows (since many
         # rows may be identical)
-        full_data = np.round(full_data, decimals=3)
+        full_data = np.round(full_data, decimals=round_decimals)
 
         # Now get unique rows in full_data (since many rows may be identical)
         self.data = np.unique(full_data, axis=0)
@@ -306,6 +306,7 @@ if __name__ == "__main__":
                         help="Whether to map each data point to its closest cluster center and save the mapping to a file")
     parser.add_argument('--minibatch', action="store_true",
                         help="Whether to use MiniBatchKMeans instead of KMeans for clustering (only applies if --kmeans is set)")
+    parser.add_argument('--round_decimals', type=int, default=3, )
     args = parser.parse_args()
 
     xypt_directory = "./process_parameters/XYPT_commands"
@@ -318,7 +319,8 @@ if __name__ == "__main__":
 
     if args.kmeans:
         print("Performing KMeans clustering of process parameters...")
-        clusterer = ClusterParameters(xypt_directory, pp_directory, minibatch=args.minibatch)
+        clusterer = ClusterParameters(xypt_directory, pp_directory, minibatch=args.minibatch,
+                                      round_decimals=args.round_decimals)
         kmeans = clusterer.cluster(n_clusters=args.n_clusters, save=True)
         # clusterer.evaluate_clustering(kmeans)
 
