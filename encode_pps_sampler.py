@@ -25,7 +25,8 @@ class SamplerEncodePP:
                  resume=True, subset_percent=0.2, add_more=False,
                  data_processed_directory="./process_parameters/",
                  xypt_directory="./process_parameters/XYPT_commands/",
-                 num_shots=4096):
+                 num_shots=4096,
+                 chunk_id=None, total_chunks=None):
         np.random.seed(seed)
 
         self.isotropic = isotropic
@@ -33,6 +34,16 @@ class SamplerEncodePP:
         self.num_blocks = num_blocks
         self.resume = resume
         self.num_shots = num_shots
+
+        # Parallelization parameters
+        self.chunk_id = chunk_id  # Which chunk this machine is processing (0-indexed)
+        self.total_chunks = total_chunks  # Total number of chunks to split data into
+        self.is_parallel = (chunk_id is not None) and (total_chunks is not None)
+
+        if self.is_parallel:
+            if chunk_id >= total_chunks or chunk_id < 0:
+                raise ValueError(f"chunk_id must be between 0 and {total_chunks - 1}")
+            print(f"Running in PARALLEL mode: Processing chunk {chunk_id + 1}/{total_chunks}")
 
         # Get minimum datatype needed to store the counts based on number of shots:
         if self.num_shots <= 255:
@@ -47,6 +58,10 @@ class SamplerEncodePP:
 
         self.array_name = (f"subset{'iso' if isotropic else ''}{num_pps}"
                            f"{'_50' if merge else ''}_sampled")
+
+        # Add chunk suffix if running in parallel mode
+        if self.is_parallel:
+            self.array_name += f"_chunk{chunk_id}of{total_chunks}"
 
         self.num_pps = num_pps
         if self.num_pps == 7:
@@ -94,22 +109,43 @@ class SamplerEncodePP:
         self.full_val_file = os.path.join(self.data_processed_directory, "val_indices.txt")
         self.full_test_file = os.path.join(self.data_processed_directory, "test_indices.txt")
 
-        # Subset files for training on a smaller dataset (e.g., for testing purposes or to speed up training)
-        self.train_file = os.path.join(self.data_processed_directory, f"train_indices_"
-                                                                      f"{self.array_name}.txt")
-        self.val_file = os.path.join(self.data_processed_directory, f"val_indices_"
-                                                                    f"{self.array_name}.txt")
-        self.test_file = os.path.join(self.data_processed_directory, f"test_indices_"
-                                                                     f"{self.array_name}.txt")
+        # Subset files for training on a smaller dataset
+        base_name = f"subset{'iso' if isotropic else ''}{num_pps}{'_50' if merge else ''}_sampled"
+        self.train_file = os.path.join(self.data_processed_directory,
+                                       f"train_indices_{base_name}.txt")
+        self.val_file = os.path.join(self.data_processed_directory, f"val_indices_{base_name}.txt")
+        self.test_file = os.path.join(self.data_processed_directory,
+                                      f"test_indices_{base_name}.txt")
 
         if subset_percent > 1.0 or subset_percent <= 0.0:
             raise ValueError("subset_percent must be a float between 0 and 1.")
-        self._get_subsets_of_data(percent=subset_percent, add_more=add_more)
+
+        # Only create subsets if not in parallel mode or if chunk_id == 0
+        if not self.is_parallel or chunk_id == 0:
+            self._get_subsets_of_data(percent=subset_percent, add_more=add_more)
 
         # Size of dataset = number of rows in the files
         self.train_size = sum(1 for _ in open(self.train_file))
         self.val_size = sum(1 for _ in open(self.val_file))
         self.test_size = sum(1 for _ in open(self.test_file))
+
+        # Calculate chunk-specific sizes and offsets
+        if self.is_parallel:
+            self.train_chunk_start, self.train_chunk_end = self._get_chunk_range(self.train_size)
+            self.val_chunk_start, self.val_chunk_end = self._get_chunk_range(self.val_size)
+            self.test_chunk_start, self.test_chunk_end = self._get_chunk_range(self.test_size)
+
+            self.train_chunk_size = self.train_chunk_end - self.train_chunk_start
+            self.val_chunk_size = self.val_chunk_end - self.val_chunk_start
+            self.test_chunk_size = self.test_chunk_end - self.test_chunk_start
+
+            print(f"This chunk will process:")
+            print(
+                f"  Train: lines {self.train_chunk_start}-{self.train_chunk_end} ({self.train_chunk_size} lines)")
+            print(
+                f"  Val: lines {self.val_chunk_start}-{self.val_chunk_end} ({self.val_chunk_size} lines)")
+            print(
+                f"  Test: lines {self.test_chunk_start}-{self.test_chunk_end} ({self.test_chunk_size} lines)")
 
         if self.merge:
             dataset_multiple = 1  # Merge all data points into single encoding
@@ -126,6 +162,29 @@ class SamplerEncodePP:
         self.mean_values = None
         self.std_values = None
         self._load_mean_std_values()
+
+    def _get_chunk_range(self, total_size):
+        """
+        Calculate the start and end indices for this chunk.
+
+        Args:
+            total_size: Total number of items to split
+
+        Returns:
+            (start_idx, end_idx) tuple for this chunk
+        """
+        chunk_size = total_size // self.total_chunks
+        remainder = total_size % self.total_chunks
+
+        # Distribute remainder across first chunks
+        if self.chunk_id < remainder:
+            start = self.chunk_id * (chunk_size + 1)
+            end = start + chunk_size + 1
+        else:
+            start = self.chunk_id * chunk_size + remainder
+            end = start + chunk_size
+
+        return start, end
 
     def _get_subsets_of_data(self, percent=0.2, add_more=False):
         """
@@ -179,6 +238,11 @@ class SamplerEncodePP:
         selected_lines = np.random.choice(lines, size=subset_size, replace=False)
         selected_lines = sorted(selected_lines, key=lambda x: (int(x.split(',')[0]), int(
             x.split(',')[1])))  # Sort the lines
+
+        # Remove layer 1 lines since they don't have PP data and layer 5 lines since they don't have meltpool images, so not useful for our purposes
+        selected_lines = [line for line in selected_lines if
+                          not line.startswith('1,') and not line.startswith('5,')]
+
         with open(subset_file, 'w') as f:
             f.writelines(selected_lines)
 
@@ -228,19 +292,29 @@ class SamplerEncodePP:
             test_file = os.path.join(self.data_processed_directory,
                                      f'test_data_quantum_{self.array_name}.mmap')
 
+        # Determine sizes for arrays
+        if self.is_parallel:
+            train_size = self.train_chunk_size
+            val_size = self.val_chunk_size
+            test_size = self.test_chunk_size
+        else:
+            train_size = self.train_size
+            val_size = self.val_size
+            test_size = self.test_size
+
         if self.resume:
             if self.merge:
                 # Can use npy file since smaller
-                self.train_array = self._load_npy_array(train_file, self.train_size,
+                self.train_array = self._load_npy_array(train_file, train_size,
                                                         dataset_multiple)
-                self.val_array = self._load_npy_array(val_file, self.val_size, dataset_multiple)
-                self.test_array = self._load_npy_array(test_file, self.test_size, dataset_multiple)
+                self.val_array = self._load_npy_array(val_file, val_size, dataset_multiple)
+                self.test_array = self._load_npy_array(test_file, test_size, dataset_multiple)
             else:  # files are big so use memmaps
                 mode = 'r+'  # Resume existing memmaps
-                self.train_array = self._load_memmap(train_file, self.train_size, dataset_multiple,
+                self.train_array = self._load_memmap(train_file, train_size, dataset_multiple,
                                                      mode)
-                self.val_array = self._load_memmap(val_file, self.val_size, dataset_multiple, mode)
-                self.test_array = self._load_memmap(test_file, self.test_size, dataset_multiple,
+                self.val_array = self._load_memmap(val_file, val_size, dataset_multiple, mode)
+                self.test_array = self._load_memmap(test_file, test_size, dataset_multiple,
                                                     mode)
         else:  # Start from scratch
             # Ensure user wants to do this because the following will overwrite existing memmaps
@@ -254,13 +328,13 @@ class SamplerEncodePP:
             print("Creating new arrays/memmaps...")
 
             if self.merge:  # Initialize zero arrays and save as npy files since smaller
-                self.train_array = np.zeros((int(self.train_size * dataset_multiple),
+                self.train_array = np.zeros((int(train_size * dataset_multiple),
                                              3, self.state_size),
                                             dtype=self.count_dtype)
-                self.val_array = np.zeros((int(self.val_size * dataset_multiple),
+                self.val_array = np.zeros((int(val_size * dataset_multiple),
                                            3, self.state_size),
                                           dtype=self.count_dtype)
-                self.test_array = np.zeros((int(self.test_size * dataset_multiple),
+                self.test_array = np.zeros((int(test_size * dataset_multiple),
                                             3, self.state_size),
                                            dtype=self.count_dtype)
                 # Save the arrays to npy files
@@ -272,18 +346,18 @@ class SamplerEncodePP:
                 self.train_array = np.memmap(filename=train_file,
                                              dtype=self.count_dtype,
                                              mode="w+",
-                                             shape=(int(self.train_size * dataset_multiple),
+                                             shape=(int(train_size * dataset_multiple),
                                                     3, self.state_size))
                 self.val_array = np.memmap(filename=val_file,
                                            mode="w+",
                                            dtype=self.count_dtype,
-                                           shape=(int(self.val_size * dataset_multiple),
+                                           shape=(int(val_size * dataset_multiple),
                                                   3, self.state_size))
-                self.val_array = np.memmap(filename=test_file,
-                                           mode="w+",
-                                           dtype=self.count_dtype,
-                                           shape=(int(self.test_size * dataset_multiple),
-                                                  3, self.state_size))
+                self.test_array = np.memmap(filename=test_file,
+                                            mode="w+",
+                                            dtype=self.count_dtype,
+                                            shape=(int(test_size * dataset_multiple),
+                                                   3, self.state_size))
 
     def _load_npy_array(self, name, size, dataset_multiple):
         """
@@ -333,7 +407,7 @@ class SamplerEncodePP:
                 dtype=self.count_dtype,
                 shape=(int(size * dataset_multiple), 3, self.state_size))
         except:
-            raise FileNotFoundError("Train memmap file not found. Cannot resume.")
+            raise FileNotFoundError("Memmap file not found. Cannot resume.")
         return mmap
 
     def _load_mean_std_values(self):
@@ -348,8 +422,13 @@ class SamplerEncodePP:
         """
         if not os.path.exists(
                 os.path.join(self.data_processed_directory, 'pp_mean_std_values.pkl')):
-            full_train_size = sum(1 for _ in open(self.full_train_file))
-            self._compute_mean_std(full_train_size)
+            # Only compute if not in parallel mode or if chunk_id == 0
+            if not self.is_parallel or self.chunk_id == 0:
+                full_train_size = sum(1 for _ in open(self.full_train_file))
+                self._compute_mean_std(full_train_size)
+            else:
+                raise FileNotFoundError(
+                    "Mean/std file not found. Run with chunk_id=0 first to compute it.")
         else:
             # Load existing mean and std dev values
             with open(os.path.join(self.data_processed_directory, 'pp_mean_std_values.pkl'),
@@ -448,66 +527,85 @@ class SamplerEncodePP:
             raise ValueError("Invalid dataset specified. Choose from 'train', 'val', or 'test'.")
         file_to_process, size_to_process = self._get_file_and_size(dataset)
 
+        # Get chunk range if in parallel mode
+        if self.is_parallel:
+            if dataset == 'train':
+                chunk_start, chunk_end = self.train_chunk_start, self.train_chunk_end
+            elif dataset == 'val':
+                chunk_start, chunk_end = self.val_chunk_start, self.val_chunk_end
+            else:  # test
+                chunk_start, chunk_end = self.test_chunk_start, self.test_chunk_end
+        else:
+            chunk_start, chunk_end = 0, size_to_process
+
         prev_layer_num = None
         data = None
         triggered_indexes = None
+
         with open(file_to_process, 'r') as f:
-            for num_lines_processed, line in enumerate(
-                    tqdm.tqdm(f, total=size_to_process, desc=f"Processing {dataset} set",
-                              unit="line"), start=1):
+            all_lines = f.readlines()
 
-                if num_lines_processed <= num_already_processed:
-                    continue  # Skip already processed lines
+        # Process only the lines for this chunk
+        lines_to_process = all_lines[chunk_start:chunk_end]
 
-                layer_num, image_num = map(int, line.strip().split(','))
-                if layer_num == 1 or layer_num == 5:
-                    continue  # Skip layer 1 since no PP data and layer 5 since no meltpool images
+        for line_idx, line in enumerate(
+                tqdm.tqdm(lines_to_process,
+                          desc=f"Processing {dataset} set (chunk {self.chunk_id + 1}/{self.total_chunks} if parallel)" if self.is_parallel else f"Processing {dataset} set",
+                          unit="line")):
 
-                if layer_num != prev_layer_num:
-                    prev_layer_num = layer_num
-                    print(f"\r\nProcessing {dataset} set - Layer {layer_num}")
+            # Adjust for already processed lines
+            if line_idx < num_already_processed:
+                continue
 
-                    file_path = os.path.join(self.xypt_directory,
-                                             f"T500_3D_Scan_Strategies_fused_layer{layer_num:04d}.csv")
-                    data = pd.read_csv(file_path, names=['X', 'Y', 'P', 'T'])
+            layer_num, image_num = map(int, line.strip().split(','))
+            if layer_num == 1 or layer_num == 5:
+                continue  # Skip layer 1 since no PP data and layer 5 since no meltpool images
 
-                    data, triggered_indexes = compute_all_pp(data)
+            if layer_num != prev_layer_num:
+                prev_layer_num = layer_num
+                print(f"\r\nProcessing {dataset} set - Layer {layer_num}")
 
-                idx = triggered_indexes[image_num]
-                row_data = self._extract_row_data(data, idx)
+                file_path = os.path.join(self.xypt_directory,
+                                         f"T500_3D_Scan_Strategies_fused_layer{layer_num:04d}.csv")
+                data = pd.read_csv(file_path, names=['X', 'Y', 'P', 'T'])
 
-                # Encode each row in the quantum circuit and store the results in the memmap
-                quantum_row_data = np.zeros((row_data.shape[0], 3, self.state_size),
-                                            dtype=self.count_dtype)
-                for i, row in enumerate(row_data):
-                    # Use a small lookback to find identical previous rows and reuse their quantum result
-                    max_lookback = 40
-                    found = False
-                    for offset in range(1, max_lookback + 1):
-                        prev_idx = i - offset
-                        if prev_idx < 0:
-                            break
-                        if np.array_equal(row, row_data[prev_idx]):
-                            quantum_row_data[i] = quantum_row_data[prev_idx]
-                            found = True
-                            break
-                    if found:
-                        continue
+                data, triggered_indexes = compute_all_pp(data)
 
-                    pp_values = row.tolist()
-                    result = self.encoder.run_circuit(pp_values, shots=self.num_shots)
-                    x_counts = result[0]['x_counts']
-                    y_counts = result[0]['y_counts']
-                    z_counts = result[0]['z_counts']
-                    quantum_row_data = self._dict_to_array(quantum_row_data, i, x_counts,
-                                                           y_counts, z_counts)
-                self._insert_into_array(dataset, current_index, row_data.shape[0], quantum_row_data)
-                current_index += row_data.shape[0]
+            idx = triggered_indexes[image_num]
+            row_data = self._extract_row_data(data, idx)
 
-                if num_lines_processed % 100 == 0:  # Save status every 100 lines
-                    status_data[f'{dataset}_lines_processed'] = num_lines_processed
-                    status_data[f'{dataset}_current_index'] = current_index
-                    self._save_status_and_array(dataset, status_data, status_file)
+            # Encode each row in the quantum circuit and store the results in the memmap
+            quantum_row_data = np.zeros((row_data.shape[0], 3, self.state_size),
+                                        dtype=self.count_dtype)
+            for i, row in enumerate(row_data):
+                # Use a small lookback to find identical previous rows and reuse their quantum result
+                max_lookback = 40
+                found = False
+                for offset in range(1, max_lookback + 1):
+                    prev_idx = i - offset
+                    if prev_idx < 0:
+                        break
+                    if np.array_equal(row, row_data[prev_idx]):
+                        quantum_row_data[i] = quantum_row_data[prev_idx]
+                        found = True
+                        break
+                if found:
+                    continue
+
+                pp_values = row.tolist()
+                result = self.encoder.run_circuit(pp_values, shots=self.num_shots)
+                x_counts = result[0]['x_counts']
+                y_counts = result[0]['y_counts']
+                z_counts = result[0]['z_counts']
+                quantum_row_data = self._dict_to_array(quantum_row_data, i, x_counts,
+                                                       y_counts, z_counts)
+            self._insert_into_array(dataset, current_index, row_data.shape[0], quantum_row_data)
+            current_index += row_data.shape[0]
+
+            if (line_idx + 1) % 100 == 0:  # Save status every 100 lines
+                status_data[f'{dataset}_lines_processed'] = line_idx + 1
+                status_data[f'{dataset}_current_index'] = current_index
+                self._save_status_and_array(dataset, status_data, status_file)
 
         # Final save of status after processing the entire set
         status_data[f'{dataset}_lines_processed'] = size_to_process
@@ -526,13 +624,13 @@ class SamplerEncodePP:
         """
         if set == 'train':
             file_to_process = self.train_file
-            set_size = self.train_size
+            set_size = self.train_size if not self.is_parallel else self.train_chunk_size
         elif set == 'val':
             file_to_process = self.val_file
-            set_size = self.val_size
+            set_size = self.val_size if not self.is_parallel else self.val_chunk_size
         else:  # test
             file_to_process = self.test_file
-            set_size = self.test_size
+            set_size = self.test_size if not self.is_parallel else self.test_chunk_size
         return file_to_process, set_size
 
     def _insert_into_array(self, dataset, current_index, num_rows, row_data):
@@ -542,7 +640,7 @@ class SamplerEncodePP:
             array = self.val_array
         else:  # test
             array = self.test_array
-        array[current_index:current_index + row_data.shape[0], :, :] = row_data
+        array[current_index:current_index + num_rows, :, :] = row_data
 
     def _dict_to_array(self, quantum_row_array, current_index, x_counts, y_counts, z_counts):
         """
@@ -574,19 +672,23 @@ class SamplerEncodePP:
             status_data: dictionary containing the current processing status to save (dict)
             status_file: file name where the status_data will be saved (str)
         """
-        # Get updated version of status_file in case other sets are being processed concurrently
-        with open(status_file, 'rb') as f:
-            existing_status_data = pickle.load(f)
-        # Only update the other set's data, not the current set's data
-        other_sets = {'train', 'val', 'test'}.difference([dataset])
-        for other_set in other_sets:
-            status_data[f'{other_set}_lines_processed'] = existing_status_data.get(
-                f'{other_set}_lines_processed', 0)
-            status_data[f'{other_set}_current_index'] = existing_status_data.get(
-                f'{other_set}_current_index', 0)
+        # In parallel mode, we don't need to worry about other sets being processed concurrently
+        # since each chunk is independent
+        if not self.is_parallel:
+            # Get updated version of status_file in case other sets are being processed concurrently
+            if os.path.exists(status_file):
+                with open(status_file, 'rb') as f:
+                    existing_status_data = pickle.load(f)
+                # Only update the other set's data, not the current set's data
+                other_sets = {'train', 'val', 'test'}.difference([dataset])
+                for other_set in other_sets:
+                    status_data[f'{other_set}_lines_processed'] = existing_status_data.get(
+                        f'{other_set}_lines_processed', 0)
+                    status_data[f'{other_set}_current_index'] = existing_status_data.get(
+                        f'{other_set}_current_index', 0)
 
-        with open(status_file, 'wb') as status_file:
-            pickle.dump(status_data, status_file)
+        with open(status_file, 'wb') as f:
+            pickle.dump(status_data, f)
 
         # Save the current state of the array/memmap as well
         if self.merge:
@@ -669,8 +771,19 @@ class SamplerEncodePP:
             file = self.test_file
         else:
             raise ValueError("Set must be train/val/test.")
+
         with open(file, 'r') as f_subset:
             subset_lines = f_subset.readlines()
+
+        # Get chunk range if in parallel mode
+        if self.is_parallel:
+            if dataset == 'train':
+                chunk_start, chunk_end = self.train_chunk_start, self.train_chunk_end
+            elif dataset == 'val':
+                chunk_start, chunk_end = self.val_chunk_start, self.val_chunk_end
+            else:  # test
+                chunk_start, chunk_end = self.test_chunk_start, self.test_chunk_end
+            subset_lines = subset_lines[chunk_start:chunk_end]
 
         full_map_file = os.path.join(self.data_processed_directory, f"{dataset}_data_index_map.pkl")
         with open(full_map_file, 'rb') as f_full:
@@ -697,12 +810,138 @@ class SamplerEncodePP:
                     break
                 counts += 1
 
-        # Save the map of the subset
+        # Save the map of the subset (with chunk suffix if in parallel mode)
         subset_map_file = os.path.join(self.data_processed_directory,
                                        f"{dataset}_data_index_map_{self.array_name}.pkl")
         with open(subset_map_file, 'wb') as f:
             pickle.dump(map_list, f)
         print(f"{dataset} index map subset created.")
+
+
+def merge_chunks(num_pps, isotropic=True, merge=False, total_chunks=None,
+                 data_processed_directory="./process_parameters/"):
+    """
+    Merge the encoded chunks from different machines into a single file.
+
+    Args:
+        num_pps: Number of process parameters (7 or 10)
+        isotropic: Whether isotropic encoding was used
+        merge: Whether 50 rows were merged into one encoding
+        total_chunks: Total number of chunks that were created
+        data_processed_directory: Directory where processed data is stored
+
+    Returns:
+        None
+    """
+    if total_chunks is None:
+        raise ValueError("Must specify total_chunks to merge")
+
+    print(f"Merging {total_chunks} chunks...")
+
+    # Determine count dtype based on typical num_shots (assuming 4096)
+    count_dtype = np.uint16
+
+    # Base name without chunk suffix
+    base_array_name = f"subset{'iso' if isotropic else ''}{num_pps}{'_50' if merge else ''}_sampled"
+
+    # Determine state size
+    num_pps_actual = num_pps * 50 if merge else num_pps
+    num_qubits = get_number_of_qubits(num_pps, isotropic)
+    state_size = int(2 ** num_qubits)
+
+    dataset_multiple = 1 if merge else 50
+
+    for dataset in ['train', 'val', 'test']:
+        print(f"\nMerging {dataset} set...")
+
+        # Read the full subset file to get total size
+        subset_file = os.path.join(data_processed_directory,
+                                   f"{dataset}_indices_{base_array_name}.txt")
+        total_size = sum(1 for _ in open(subset_file))
+
+        # Create merged output file
+        if merge:
+            merged_file = os.path.join(data_processed_directory,
+                                       f'{dataset}_data_quantum_{base_array_name}.npy')
+            merged_array = np.zeros((int(total_size * dataset_multiple), 3, state_size),
+                                    dtype=count_dtype)
+        else:
+            merged_file = os.path.join(data_processed_directory,
+                                       f'{dataset}_data_quantum_{base_array_name}.mmap')
+            merged_array = np.memmap(filename=merged_file,
+                                     dtype=count_dtype,
+                                     mode="w+",
+                                     shape=(int(total_size * dataset_multiple), 3, state_size))
+
+        # Merge all chunks
+        current_offset = 0
+        merged_index_map = []
+
+        for chunk_id in range(total_chunks):
+            chunk_array_name = f"{base_array_name}_chunk{chunk_id}of{total_chunks}"
+
+            # Load chunk data
+            if merge:
+                chunk_file = os.path.join(data_processed_directory,
+                                          f'{dataset}_data_quantum_{chunk_array_name}.npy')
+                try:
+                    chunk_data = np.load(chunk_file)
+                except FileNotFoundError:
+                    print(f"Warning: Chunk {chunk_id} file not found for {dataset} set. Skipping.")
+                    continue
+            else:
+                chunk_file = os.path.join(data_processed_directory,
+                                          f'{dataset}_data_quantum_{chunk_array_name}.mmap')
+                try:
+                    # Need to determine chunk size
+                    chunk_size = total_size // total_chunks
+                    remainder = total_size % total_chunks
+                    if chunk_id < remainder:
+                        this_chunk_size = chunk_size + 1
+                    else:
+                        this_chunk_size = chunk_size
+
+                    chunk_data = np.memmap(filename=chunk_file,
+                                           dtype=count_dtype,
+                                           mode='r',
+                                           shape=(int(this_chunk_size * dataset_multiple), 3,
+                                                  state_size))
+                except FileNotFoundError:
+                    print(f"Warning: Chunk {chunk_id} file not found for {dataset} set. Skipping.")
+                    continue
+
+            # Copy chunk data into merged array
+            chunk_length = chunk_data.shape[0]
+            merged_array[current_offset:current_offset + chunk_length] = chunk_data
+            current_offset += chunk_length
+
+            # Merge index maps
+            index_map_file = os.path.join(data_processed_directory,
+                                          f"{dataset}_data_index_map_{chunk_array_name}.pkl")
+            try:
+                with open(index_map_file, 'rb') as f:
+                    chunk_index_map = pickle.load(f)
+                    merged_index_map.extend(chunk_index_map)
+            except FileNotFoundError:
+                print(f"Warning: Index map for chunk {chunk_id} not found for {dataset} set.")
+
+            print(f"  Merged chunk {chunk_id + 1}/{total_chunks} ({chunk_length} rows)")
+
+        # Save merged array
+        if merge:
+            np.save(merged_file, merged_array)
+        else:
+            merged_array.flush()
+
+        # Save merged index map
+        merged_index_map_file = os.path.join(data_processed_directory,
+                                             f"{dataset}_data_index_map_{base_array_name}.pkl")
+        with open(merged_index_map_file, 'wb') as f:
+            pickle.dump(merged_index_map, f)
+
+        print(f"  {dataset} set merged successfully: {current_offset} total rows")
+
+    print("\nMerging complete!")
 
 
 class SamplerEncoderVerifier:
@@ -927,7 +1166,7 @@ class SamplerEncoderVerifier:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
-        description='Encode process parameters using a Quantum Circuit.')
+        description='Encode process parameters using a Quantum Circuit with parallelization support.')
     parser.add_argument('--num_pps', type=int, default=10,
                         help='Number of process parameters to use (7 or 10)')
     parser.add_argument('--isotropic', action='store_true',
@@ -941,7 +1180,7 @@ if __name__ == "__main__":
     parser.add_argument('--seed', type=int, default=42,
                         help='Random seed for reproducibility (default: 42)')
     parser.add_argument('--subset_percent', type=float, default=0.2,
-                        help='Subset percentage (''default: 0.2)')
+                        help='Subset percentage (default: 0.2)')
     parser.add_argument('--add_more', action='store_true',
                         help='Whether to add more data to existing subset files (default: False)')
     parser.add_argument('--xypt_eil', action='store_true',
@@ -954,6 +1193,17 @@ if __name__ == "__main__":
                         help='Number of shots to use for the quantum encoding (default: 4096)')
     parser.add_argument('--restart', action='store_true',
                         help='Whether to restart the encoding from scratch, ignoring any previously saved progress (default: False)')
+
+    # Parallelization arguments
+    parser.add_argument('--chunk_id', type=int, default=None,
+                        help='ID of the chunk to process (0-indexed). Use with --total_chunks for parallel processing.')
+    parser.add_argument('--total_chunks', type=int, default=None,
+                        help='Total number of chunks to split the data into for parallel processing.')
+    parser.add_argument('--merge_chunks', action='store_true',
+                        help='Merge previously encoded chunks into a single file.')
+    parser.add_argument('--verify_chunk', action='store_true',
+                        help='Verify encodings for a specific chunk (requires --chunk_id and --total_chunks)')
+
     args = parser.parse_args()
 
     if args.xypt_eil:
@@ -961,7 +1211,39 @@ if __name__ == "__main__":
     else:
         xypt_directory = "./process_parameters/XYPT_commands/"
 
-    # Create the encoder object, which will handle loading/creating the arrays and files as well as the encoding process
+    # Validate parallelization arguments
+    if args.chunk_id is not None or args.total_chunks is not None:
+        if args.chunk_id is None or args.total_chunks is None:
+            parser.error(
+                "Both --chunk_id and --total_chunks must be specified for parallel processing")
+        if args.chunk_id >= args.total_chunks or args.chunk_id < 0:
+            parser.error(f"--chunk_id must be between 0 and {args.total_chunks - 1}")
+
+    # Handle merge_chunks mode
+    if args.merge_chunks:
+        if args.total_chunks is None:
+            parser.error("--total_chunks must be specified when using --merge_chunks")
+        print("=" * 80)
+        print("MERGING CHUNKS MODE")
+        print("=" * 80)
+        merge_chunks(num_pps=args.num_pps,
+                     isotropic=args.isotropic,
+                     merge=args.merge,
+                     total_chunks=args.total_chunks,
+                     data_processed_directory="./process_parameters/")
+        print("\nChunk merging completed successfully!")
+        exit(0)
+
+    # Create the encoder object, which will handle loading/creating the arrays and files
+    # as well as the encoding process
+    print("=" * 80)
+    if args.chunk_id is not None:
+        print(
+            f"PARALLEL ENCODING MODE: Processing chunk {args.chunk_id + 1}/{args.total_chunks}")
+    else:
+        print("STANDARD ENCODING MODE")
+    print("=" * 80)
+
     pp_encoder = SamplerEncodePP(num_pps=args.num_pps,
                                  isotropic=args.isotropic,
                                  merge=args.merge,
@@ -972,13 +1254,30 @@ if __name__ == "__main__":
                                  add_more=args.add_more,
                                  xypt_directory=xypt_directory,
                                  num_shots=args.num_shots,
-                                 resume=not args.restart)
+                                 resume=not args.restart,
+                                 chunk_id=args.chunk_id,
+                                 total_chunks=args.total_chunks)
 
     if args.encode:
         # Perform the encoding and save the results to the appropriate arrays/memmaps and files
+        print("\nStarting encoding process...")
         pp_encoder.encode_pps(set_to_encode=args.encoding_sets)
+        print("\nEncoding process completed!")
 
+    # Create index maps
+    print("\nCreating subset index maps...")
     pp_encoder.create_subset_index_map()
+    print("Index maps created successfully!")
+
+    if args.chunk_id is not None:
+        print(f"\nChunk {args.chunk_id + 1}/{args.total_chunks} processing finished.")
+        print(f"\nTo merge all chunks after all machines complete, run:")
+        print(f"python {os.path.basename(__file__)} --num_pps {args.num_pps} " +
+              f"{'--isotropic ' if args.isotropic else ''}" +
+              f"{'--merge ' if args.merge else ''}" +
+              f"--total_chunks {args.total_chunks} --merge_chunks")
+    else:
+        print("\nAll processing completed successfully!")
 
     verifier = SamplerEncoderVerifier(num_pps=args.num_pps,
                                       isotropic=args.isotropic,
