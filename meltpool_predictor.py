@@ -448,7 +448,8 @@ if __name__ == "__main__":
                                                   f"{'_mb' if args.minibatch else ''}_iso10.npy",
                         target_latent_vectors_location="process_parameters/train_latent_vectors.pt",
                         index_location="process_parameters/train_data_index_map.pkl",
-                        cluster_map_location="process_parameters/kmeans/train_cluster_mapping.npy"
+                        cluster_map_location=f"process_parameters/kmeans/train_"
+                                             f"{args.num_clusters}cluster_mapping.npy"
                     )
                     val_dataset = KMeansMeltpoolDataset(
                         encoded_clusters_location=f"process_parameters/kmeans/encoded"
@@ -456,7 +457,8 @@ if __name__ == "__main__":
                                                   f"{'_mb' if args.minibatch else ''}_iso10.npy",
                         target_latent_vectors_location="process_parameters/val_latent_vectors.pt",
                         index_location="process_parameters/val_data_index_map.pkl",
-                        cluster_map_location="process_parameters/kmeans/val_cluster_mapping.npy"
+                        cluster_map_location=f"process_parameters/kmeans/val_"
+                                             f"{args.num_clusters}cluster_mapping.npy"
                     )
                 else:
                     train_dataset = MeltpoolDatasetClass(
@@ -539,7 +541,8 @@ if __name__ == "__main__":
                                               f"{'_mb' if args.minibatch else ''}_iso10.npy",
                     target_latent_vectors_location="process_parameters/test_latent_vectors.pt",
                     index_location="process_parameters/test_data_index_map.pkl",
-                    cluster_map_location="process_parameters/kmeans/test_cluster_mapping.npy"
+                    cluster_map_location=f"process_parameters/kmeans/test_"
+                                         f"{args.num_clusters}cluster_mapping.npy"
                 )
             else:
                 test_dataset = MeltpoolDatasetClass(
