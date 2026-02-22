@@ -232,11 +232,11 @@ def map_data_to_clusters(kmeans, pp_directory, num_clusters=10000):
     """
     print("Mapping data points to closest cluster centers (this may take a while)...")
     print("    Beginning with train set...")
-    _map_set_to_cluster('train', kmeans, pp_directory)
+    _map_set_to_cluster('train', kmeans, pp_directory, num_clusters=num_clusters)
     print("    Beginning with val set...")
-    _map_set_to_cluster('val', kmeans, pp_directory)
+    _map_set_to_cluster('val', kmeans, pp_directory, num_clusters=num_clusters)
     print("    Beginning with test set...")
-    _map_set_to_cluster('test', kmeans, pp_directory)
+    _map_set_to_cluster('test', kmeans, pp_directory, num_clusters=num_clusters)
 
 
 def _map_set_to_cluster(dataset: str, kmeans, pp_directory, num_clusters=10000):
@@ -336,4 +336,4 @@ if __name__ == "__main__":
         if os.path.exists(k_means_path):
             with open(k_means_path, 'rb') as f:
                 kmeans = pickle.load(f)
-            map_data_to_clusters(kmeans, pp_directory, args.n_clusters)
+            map_data_to_clusters(kmeans, pp_directory, num_clusters=args.n_clusters)
