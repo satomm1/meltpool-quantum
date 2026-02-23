@@ -7,6 +7,7 @@ from torch.utils.tensorboard import SummaryWriter
 
 import matplotlib.pyplot as plt
 import os
+import pickle
 
 from utils import save_model, load_model, DoubleConv, Down, Up
 from datasets import MeltpoolDataset2
@@ -314,6 +315,30 @@ def save_latent_vectors(model, subset, split: str, save_path: str):
     torch.save(all_latent_vectors, os.path.join(save_path, f"{split}_latent_vectors.pt"))
     print(f"Saved latent vectors for {split} set to {os.path.join(save_path, f'{split}_latent_vectors.pt')}")
 
+
+def save_layer_img_map(subset, split: str, save_path: str):
+    dataset = subset.dataset
+    indices = subset.indices
+    indices = sorted(indices)
+
+    # Delete the file if it exists
+    if os.path.exists(os.path.join(save_path, f"{split}_layer_img_map_classical.pkl")):
+        os.remove(os.path.join(save_path, f"{split}_layer_img_map_classical.pkl"))
+
+    layer_num_image_map = []
+    for i in tqdm.tqdm(range(len(indices)), desc=f"Encoding {split} set"):
+        layer, img_num = dataset.get_layer_from_index(indices[i])
+        if layer == 1 or layer == 5:
+            # Skip layer 1 since no process parameters and layer 5 since no meltpool images
+            continue
+
+        layer_num_image_map.append((layer, img_num))
+
+    with open(os.path.join(save_path, f"{split}_layer_img_map_classical.pkl"), 'wb') as f:
+        pickle.dump(layer_num_image_map, f)
+    print(
+        f"Saved layer-image map for {split} set to {os.path.join(save_path, f'{split}_layer_img_map_classical.pkl')}")
+
 if __name__ == "__main__":
     # meltpool_transforms = transforms.Compose([
     #     transforms.Resize((128, 128)),
@@ -390,3 +415,5 @@ if __name__ == "__main__":
     save_latent_vectors(model, val_dataset, "val", "process_parameters")
     save_latent_vectors(model, test_dataset, "test", "process_parameters")
 
+    # Save image map for test set
+    save_layer_img_map(test_dataset, "test", "process_parameters")

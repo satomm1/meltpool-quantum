@@ -1,5 +1,7 @@
 import torch
 from torch.utils.data import Dataset
+from torchvision import transforms
+from PIL import Image
 import numpy as np
 
 import pickle
@@ -12,7 +14,7 @@ class MeltpoolDataset(Dataset):
     data input types:
         1) Classical input and Quantum encoded input
         2) Merged and non-merged data:
-            a) Merged data: The input features over 50 time steps merged together, used in a f.c.
+            a) Merged data: The input features over 50 time steps merged together, used in an f.c.
                 nn architecture.
             b) Non-merged data: The input features for a single sample consists of 50 time steps,
                 used for an RNN architecture.
@@ -22,7 +24,11 @@ class MeltpoolDataset(Dataset):
                  target_latent_vectors_location: str,
                  index_location: str,
                  data_type: str = 'classical',
-                 merged: bool = False):
+                 merged: bool = False,
+                 target_image: bool = False,
+                 layer_img_num_file: str = None,
+                 meltpool_dir: str = None
+                 ):
         """
         A dataset class for melt pool process parameter data and target latent vectors.
         The dataset can provide both classical and quantum encoded data, as well as merged and
@@ -36,11 +42,32 @@ class MeltpoolDataset(Dataset):
             sample index to latent vector index)
             data_type: The type of data to load, either 'classical' or 'quantum'
             merged: Whether or not the input data is merged over the 50 time steps
+            target_image: Whether or not we should target the latent vector (False) or the image
+                            (True).
+            layer_img_num_file: The file path to the layer image number mapping (used to map from
+                            sample index to layer image number, only needed if target_image is True)
+            meltpool_dir: Directory path for meltpool images
         """
         if data_type not in ['classical', 'quantum']:
             raise ValueError("data_type must be either 'classical' or 'quantum'")
         self.data_type = data_type
         self.merged = merged
+
+        self.target_image = target_image
+        self.layer_img_num_map = None
+        self.meltpool_dir = meltpool_dir
+        self.image_transform = None
+        if self.target_image:
+            if layer_img_num_file is None or meltpool_dir is None:
+                raise ValueError("layer_img_num_file must be provided if target_image is True")
+            else:
+                # Load the layer image number mapping with pickle
+                with open(layer_img_num_file, "rb") as f:
+                    self.layer_img_num_map = pickle.load(f)
+                self.image_transform = transforms.Compose([
+                    transforms.Resize((128, 128)),
+                    transforms.ToTensor()
+                ])
 
         # Get the length of each sample in the data_location file
         if data_type == 'classical':
@@ -106,7 +133,10 @@ class MeltpoolDataset(Dataset):
                 pp = pp[:, [PP_TO_USE_10.index(pp_name) for pp_name in PP_TO_USE_7]]
                 pp = pp.flatten() # Flatten the 50 time steps into a single vector
 
-            target = self.target_latent_vectors[idx]
+            if self.target_image:
+                target = self._get_image_from_idx(idx)
+            else:
+                target = self.target_latent_vectors[idx]
         else:  # quantum
             if self.merged:
                 pp = self.x[idx]
@@ -114,10 +144,27 @@ class MeltpoolDataset(Dataset):
                 pp = self.x[idx*50:(idx+1)*50] # Get the 50 time steps for the given index
 
             latent_index = self.index_map[idx]
-            target = self.target_latent_vectors[latent_index]
+
+            if self.target_image:
+                target = self._get_image_from_idx(idx)
+            else:
+                target = self.target_latent_vectors[latent_index]
 
         pp = torch.tensor(pp, dtype=torch.float32)  # Convert to torch tensors
         return pp, target
+
+    def _get_image_from_idx(self, idx: int):
+        # Get the layer number and image number
+        layer_num, img_num = self.layer_img_num_map[idx]
+
+        # Construct file name from layer number and image number, and load the image
+        img_path = self.meltpool_dir + f"/Processed_L{layer_num:04d}/frame{idx + 1:05d}.png"
+        image = Image.open(img_path)
+
+        # Convert to tensor
+        image = self.image_transform(image)
+        return image
+
 
 class KMeansMeltpoolDataset(Dataset):
     """
@@ -191,11 +238,11 @@ class MeltpoolDatasetSampled(Dataset):
     ---- ONLY QUANTUM ENCODED DATA ----
 
     This dataset is for quantum encoded data where the specific shots are stored. The idea is
-    that the quantum encoding is different for different number of shots and we want to be able to
+    that the quantum encoding is different for different number of shots, and we want to be able to
     provide the input features for a specific number of shots.
 
     As in the MeltpoolDataset, this dataset can handle both merged and non-merged data:
-        a) Merged data: The input features over 50 time steps merged together, used in a f.c.
+        a) Merged data: The input features over 50 time steps merged together, used in an f.c.
             nn architecture.
         b) Non-merged data: The input features for a single sample consists of 50 time steps,
             used for an RNN architecture.
@@ -284,7 +331,7 @@ class MeltpoolDatasetSampled(Dataset):
 
         # Get the input features for the given index
         if self.merged:
-            # TODO: Get the expecation value given the number of shots and the counts of
+            # TODO: Get the expectation value given the number of shots and the counts of
             # measured observables
             pass
         else:
@@ -314,9 +361,9 @@ if __name__ == "__main__":
     dataset_iter = iter(dataset)
 
     for i in range(5):
-        pp, target = next(dataset_iter)
+        pp_i, target_i = next(dataset_iter)
         print(f"Sample {i}:")
-        print(f"Input features (encoded cluster center): {pp}")
-        print(f"PP shape: {pp.shape}")
-        print(f"Target latent vector: {target}")
+        print(f"Input features (encoded cluster center): {pp_i}")
+        print(f"PP shape: {pp_i.shape}")
+        print(f"Target latent vector: {target_i}")
         print()

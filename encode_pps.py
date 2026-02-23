@@ -579,30 +579,31 @@ class EncodePPs:
         self._save_subset_index_map_for_set('val',)
         self._save_subset_index_map_for_set('test')
 
-    def _save_subset_index_map_for_set(self, set: str):
+    def _save_subset_index_map_for_set(self, dataset: str):
         """
         Get the index map for the desired data set
         Args:
-            set: ['train', 'val', 'test']
+            dataset: ['train', 'val', 'test']
 
         Returns:
             subset_map
         """
         map_list = []
+        layer_im_map_list = []  # Only for test set
 
         # Read the subset indices first
-        if set == 'train':
+        if dataset == 'train':
             file = self.train_file
-        elif set == 'val':
+        elif dataset == 'val':
             file = self.val_file
-        elif set == 'test':
+        elif dataset == 'test':
             file = self.test_file
         else:
             raise ValueError("Set must be train/val/test.")
         with open(file, 'r') as f_subset:
             subset_lines = f_subset.readlines()
 
-        full_map_file = os.path.join(self.data_processed_directory, f"{set}_data_index_map.pkl")
+        full_map_file = os.path.join(self.data_processed_directory, f"{dataset}_data_index_map.pkl")
         with open(full_map_file, 'rb') as f_full:
             full_map = pickle.load(f_full)
 
@@ -616,6 +617,12 @@ class EncodePPs:
                 continue  # Skip layer 1 and 5 since no PP data or meltpool images
             if layer_num < prev_layer_num:
                 counts = 0  # Reset counts when we move to a new layer
+
+            if dataset == 'test':
+                # For test set also want map to layer_num/img_num so we can evaluate against G.T
+                # image data later
+                layer_im_map_list.append((layer_num, img_num))
+
             prev_layer_num = layer_num
             # Now check the full map for this layer_num and img_num
             # Each line of full map is a tuple (layer_num, img_num, full_index)
@@ -629,10 +636,16 @@ class EncodePPs:
 
         # Save the map of the subset
         subset_map_file = os.path.join(self.data_processed_directory,
-                                             f"{set}_data_index_map_{self.array_name}.pkl")
+                                       f"{dataset}_data_index_map_{self.array_name}.pkl")
         with open(subset_map_file, 'wb') as f:
             pickle.dump(map_list, f)
-        print(f"{set} index map subset created.")
+        print(f"{dataset} index map subset created.")
+
+        layer_im_file = os.path.join(self.data_processed_directory,
+                                     f"{dataset}_layer_img_map_{self.array_name}.pkl")
+        with open(layer_im_file, 'wb') as f:
+            pickle.dump(layer_im_map_list, f)
+        print(f"{dataset} layer/image map subset created.")
 
 class EncoderVerifier:
     """
