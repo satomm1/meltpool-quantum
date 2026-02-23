@@ -1,6 +1,5 @@
 import torch
 import torch.nn as nn
-import torch.nn.functional as F
 from torch.utils.data import DataLoader
 from torchvision import transforms
 from torch.utils.tensorboard import SummaryWriter
@@ -8,58 +7,12 @@ from torch.utils.tensorboard import SummaryWriter
 import matplotlib.pyplot as plt
 import os
 import pickle
-
-from utils import save_model, load_model, DoubleConv, Down, Up
-from datasets import MeltpoolDataset2
-
-import time
 import tqdm
 
+from utils import save_model, load_model
+from datasets import MeltpoolDataset2
+
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-
-class UNet(nn.Module):
-    def __init__(self, in_channels=3, num_classes=1):
-        super().__init__()
-
-        self.inc = DoubleConv(in_channels, 64)
-        self.down1 = Down(64, 128)
-        self.down2 = Down(128, 256)
-        self.down3 = Down(256, 512)
-
-        self.up1 = Up(512, 256)
-        self.up2 = Up(256, 128)
-        self.up3 =  Up(128, 64)
-
-        self.outc = nn.Conv2d(64, num_classes, kernel_size=1)
-
-    def forward(self, pps, x):
-        x1 = self.inc(x)
-        x2 = self.down1(x1)
-        x3 = self.down2(x2)
-        x4 = self.down3(x3)
-
-        x = self.up1(x4, x3)
-        x = self.up2(x, x2)
-        x = self.up3(x, x1)
-        out = self.outc(x)
-        return out
-
-    def forward_encoder(self, x):
-        x1 = self.inc(x)
-        x2 = self.down1(x1)
-        x3 = self.down2(x2)
-        x4 = self.down3(x3)
-        return x4
-
-    def initialize_weights_randomly(self):
-        for m in self.modules():
-            if isinstance(m, nn.Conv2d) or isinstance(m, nn.ConvTranspose2d):
-                nn.init.kaiming_normal_(m.weight)
-                if m.bias is not None:
-                    nn.init.constant_(m.bias, 0)
-
-        print("UNet weights initialized randomly.")
-
 
 class ConvAutoencoder(nn.Module):
     def __init__(self, in_channels=1, latent_dim=512, image_input_size=128):
@@ -340,34 +293,6 @@ def save_layer_img_map(subset, split: str, save_path: str):
         f"Saved layer-image map for {split} set to {os.path.join(save_path, f'{split}_layer_img_map_classical.pkl')}")
 
 if __name__ == "__main__":
-    # meltpool_transforms = transforms.Compose([
-    #     transforms.Resize((128, 128)),
-    #     transforms.ToTensor(),
-    # ])
-    #
-    # # Create the Dataset
-    # meltpool_data = MeltpoolDataset(
-    #     meltpool_dir="./meltpool_images",
-    #     pp_dir="./process_parameters/encoded_pp_files",
-    #     ground_truth_dir="./ground_truth",
-    #     image_transform=meltpool_transforms
-    # )
-    #
-    # net = UNet(in_channels=1, num_classes=1).to(DEVICE)
-    # net.initialize_weights_randomly()
-    #
-    # trainer = NetworkTrainer(
-    #     model=net,
-    #     dataset=meltpool_data,
-    #     learning_rate=0.001,
-    #     batch_size=16,
-    #     mode="image_only"
-    # )
-    #
-    # trainer.train(num_epochs=3, save_path="unet_trained.pth")
-    #
-    # time.sleep(0.1)
-    # trainer.test()
 
     meltpool_transforms_ae = transforms.Compose([
         transforms.Resize((128, 128)),
