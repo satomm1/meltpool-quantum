@@ -74,7 +74,7 @@ class ProcessClassicalPPs:
         Loads the mean and std dev for each process parameter across all training files
         If file doesn't exist, computes mean/std and saves for future.
 
-        (Requires the processing from process_pp_files2.py to have already been completed)
+        (Requires the processing from process_pp_files.py to have already been completed)
 
         Returns:
             None
