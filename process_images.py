@@ -5,11 +5,24 @@ import argparse
 
 MELTPOOL_THRESHOLD = 150
 
-def process_layer(layer_num: int, input_dir: str, output_dir: str):
+
+def process_layer(layer_num: int, input_dir_path: str, output_dir_path: str):
+    """
+    Processes all meltpool images for a given layer by extracting a 100x100 region around the
+    primary meltpool.
+
+    Args:
+        layer_num: The layer number to process (int)
+        input_dir_path: The directory containing the raw meltpool images (str)
+        output_dir_path: The directory to save the processed images (str)
+
+    Returns:
+        None
+    """
     print("Processing layer: ", layer_num)
 
-    layer_dir = os.path.join(input_dir, f"MIA_L{layer_num:04d}")
-    output_layer_dir = os.path.join(output_dir, f"Processed_L{layer_num:04d}")
+    layer_dir = os.path.join(input_dir_path, f"MIA_L{layer_num:04d}")
+    output_layer_dir = os.path.join(output_dir_path, f"Processed_L{layer_num:04d}")
 
     if not os.path.exists(output_layer_dir):
         os.makedirs(output_layer_dir)
@@ -24,6 +37,19 @@ def process_layer(layer_num: int, input_dir: str, output_dir: str):
     print(f"   ...processed {len(image_files)} images.")
 
 def process_image(image_path):
+    """
+    Processes a single meltpool image by extracting a 100x100 region around the primary meltpool.
+    The primary meltpool is identified as the region where pixel intensity exceeds a certain
+    threshold (MELTPOOL_THRESHOLD). If the primary meltpool is near the edge of the image, the
+    resulting 100x100 image is padded with zeros to maintain consistent dimensions.
+
+    Args:
+        image_path: The file path to the raw meltpool image (str)
+
+    Returns:
+        the processed 100x100 image as a numpy array
+    """
+
     image = np.array(Image.open(image_path))  # Load image as numpy array (already grayscale)
 
     # Find the primary meltpool region
@@ -80,6 +106,15 @@ def process_image(image_path):
     return processed_image
 
 if __name__ == "__main__":
+    """
+    This script processes the raw meltpool images from the MIA dataset. The raw images are grayscale 
+    images. We want to extract a 100x100 region around the primary meltpool for 
+    each image and save it as a .png file. The primary meltpool is identified as the region where 
+    pixel intensity exceeds a certain threshold (MELTPOOL_THRESHOLD). If the primary meltpool is 
+    near the edge of the image, we will pad the resulting 100x100 image with zeros to maintain 
+    consistent dimensions. The processed images will be saved in a new directory structure under the 
+    specified output directory.
+    """
 
     # Set up argument parser
     parser = argparse.ArgumentParser(description="Process meltpool images.")
@@ -106,8 +141,10 @@ if __name__ == "__main__":
         layers_to_process = []
         for dir_name in layer_dirs:
             if dir_name.startswith("MIA_L"):
-                layer_num = int(dir_name.split("_L")[1])
-                layers_to_process.append(layer_num)
+                layer_num_to_process = int(dir_name.split("_L")[1])
+                layers_to_process.append(layer_num_to_process)
+    else:
+        raise ValueError("Invalid operation. Must be 'layer' or 'all'.")
 
     for layer in layers_to_process:
         process_layer(layer, input_dir, output_dir)
