@@ -6,7 +6,7 @@ import os
 
 from torch_meltpool_datasets import MeltpoolDataset
 from meltpool_predictor import MeltpoolLSTM, MeltpoolNN
-from unet import ConvAutoencoder
+from autoencoder import ConvAutoencoder
 from utils import load_model
 
 

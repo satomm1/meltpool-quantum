@@ -10,7 +10,7 @@ import pickle
 import matplotlib.pyplot as plt
 import argparse
 
-from unet import ConvAutoencoder
+from autoencoder import ConvAutoencoder
 from torch_meltpool_datasets import MeltpoolDataset, KMeansMeltpoolDataset, MeltpoolDatasetSampled
 from utils import *
 
