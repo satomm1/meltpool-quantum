@@ -380,7 +380,8 @@ def display_reconstructed_meltpools(model, decoder, data_loader):
                     return
 
 
-def get_datasets(dataset_type, nn_type, kmeans=False, num_clusters=10000, minibatch=False,
+def get_datasets(dataset_type, nn_type, kmeans=False, num_clusters=10000, num_blocks=1,
+                 minibatch=False,
                  uncertainty=False, fine_tune=False):
     if uncertainty:
         MeltpoolDatasetClass = MeltpoolDatasetSampled
@@ -394,7 +395,8 @@ def get_datasets(dataset_type, nn_type, kmeans=False, num_clusters=10000, miniba
                 train_dataset = KMeansMeltpoolDataset(
                     encoded_clusters_location=f"process_parameters/kmeans/encoded"
                                               f"_{num_clusters}clusters"
-                                              f"{'_mb' if minibatch else ''}_iso10.npy",
+                                              f"{'_mb' if minibatch else ''}_iso10_"
+                                              f"{num_blocks}blocks.npy",
                     target_latent_vectors_location="process_parameters/train_latent_vectors.pt",
                     index_location="process_parameters/train_data_index_map.pkl",
                     cluster_map_location=f"process_parameters/kmeans/train_"
@@ -406,7 +408,8 @@ def get_datasets(dataset_type, nn_type, kmeans=False, num_clusters=10000, miniba
                 val_dataset = KMeansMeltpoolDataset(
                     encoded_clusters_location=f"process_parameters/kmeans/encoded"
                                               f"_{num_clusters}clusters"
-                                              f"{'_mb' if minibatch else ''}_iso10.npy",
+                                              f"{'_mb' if minibatch else ''}_iso10_"
+                                              f"{num_blocks}blocks.npy",
                     target_latent_vectors_location="process_parameters/val_latent_vectors.pt",
                     index_location="process_parameters/val_data_index_map.pkl",
                     cluster_map_location=f"process_parameters/kmeans/val_"
@@ -417,12 +420,13 @@ def get_datasets(dataset_type, nn_type, kmeans=False, num_clusters=10000, miniba
                 )
                 test_dataset = KMeansMeltpoolDataset(
                     encoded_clusters_location=f"process_parameters/kmeans/encoded"
-                                              f"_{args.num_clusters}clusters"
-                                              f"{'_mb' if args.minibatch else ''}_iso10.npy",
+                                              f"_{num_clusters}clusters"
+                                              f"{'_mb' if args.minibatch else ''}_iso10._"
+                                              f"{num_blocks}blocks.npy",
                     target_latent_vectors_location="process_parameters/test_latent_vectors.pt",
                     index_location="process_parameters/test_data_index_map.pkl",
                     cluster_map_location=f"process_parameters/kmeans/test_"
-                                         f"{args.num_clusters}cluster_mapping.npy",
+                                         f"{num_clusters}cluster_mapping.npy",
                     target_image=fine_tune,
                     layer_img_num_file="./process_parameters/test_layer_img_map_subsetiso10.pkl",
                     meltpool_dir="../processed_images"
@@ -567,9 +571,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Train and evaluate Meltpool LSTM model.")
     parser.add_argument('--dataset', type=str, required=True, choices=['classical', 'quantum'])
     parser.add_argument('--nn_type', type=str, required=True, choices=['lstm', 'nn'], help='Type of neural network to use: lstm or nn')
-    # parser.add_argument('--num_pps', type=int, required=True, choices=[7, 10], help='Number of process parameters to use (7 or 10)')
     parser.add_argument('--name', type=str, default='lstm', help='Filename to save/load the trained model')
     parser.add_argument('--num_layers', type=int, default=4, help='Number of LSTM/NN layers')
+    parser.add_argument('--num_blocks', type=int, default=1, help='Number of blocks used from '
+                                                                  'quantum encoding (only applicable for quantum datasets)')
     parser.add_argument('--num_epochs', type=int, default=20, help='Number of training epochs')
     parser.add_argument('--batch_size', type=int, default=64, help='Batch size for training and evaluation')
     parser.add_argument('--lr', type=float, default=0.001, help='Learning rate for the optimizer')
@@ -594,10 +599,10 @@ if __name__ == "__main__":
     lstm_num_layers = args.num_layers
     dropout_prob = 0.2
     batch_size = args.batch_size
+    n_blocks = args.num_blocks
     n_epochs = args.num_epochs
     learning_rate = args.lr
     nn_type = args.nn_type
-    # num_pps = args.num_pps
     resume_training = args.resume
     uncertainty = args.uncertainty
     fine_tune_network = args.fine_tune
@@ -643,6 +648,7 @@ if __name__ == "__main__":
         nn_type=nn_type,
         kmeans=args.kmeans,
         num_clusters=args.num_clusters,
+        num_blocks=n_blocks,
         minibatch=args.minibatch,
         uncertainty=args.uncertainty
     )
