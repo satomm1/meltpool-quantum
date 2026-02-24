@@ -179,7 +179,27 @@ def train_network(model, criterion, optimizer, train_loader, val_loader, num_epo
                   checkpoint_path="checkpoints/lstm_checkpoint.pth",
                   best_model_path="models/lstm_best.pth",
                   log_dir="runs/lstm_experiment",
-                  uncertainty=False):
+                  uncertainty=False,
+                  fine_tune=False,
+                  autoencoder=None):
+    """
+    Args:
+    model: the neural network model to train
+    criterion: the loss function to optimize
+    optimizer: the optimization algorithm to use for updating model weights
+    train_loader: DataLoader for the training dataset
+    val_loader: DataLoader for the validation dataset
+    num_epochs: the number of epochs to train for
+    start_from_checkpoint: if True, will attempt to load model and optimizer state from checkpoint_path
+    checkpoint_path: the file path to save/load training checkpoints (model + optimizer state)
+    best_model_path: the file path to save the best model based on validation loss
+    log_dir: the directory to save TensorBoard logs for training visualization
+    uncertainty: if True, the model is expected to output both mean and variance for uncertainty estimation
+    fine_tune: fine tune model end to end with decoder, compute target images instead of
+                        latent vectors
+    autoencoder: the pre-trained autoencoder whose decoder will be used to compute the loss
+                        in image space during fine-tuning
+    """
 
     # Initialize TensorBoard writer
     writer = SummaryWriter(log_dir)
@@ -187,6 +207,9 @@ def train_network(model, criterion, optimizer, train_loader, val_loader, num_epo
     start_epoch = 0
     best_val_loss = float('inf')
     history = {'train_loss': [], 'val_loss': []}
+
+    if fine_tune and autoencoder is None:
+        raise ValueError("If fine_tune is True, a pre-trained autoencoder must be provided.")
 
     # Load from checkpoint if specified
     if start_from_checkpoint:
@@ -218,6 +241,8 @@ def train_network(model, criterion, optimizer, train_loader, val_loader, num_epo
 
         # Train Phase
         model.train()
+        if fine_tune:
+            autoencoder.train()
         train_loss = 0.0
         for batch in tqdm.tqdm(train_loader, desc=f"Train Epoch {epoch+1}/{num_epochs}"):
             pp, target = batch
@@ -225,6 +250,8 @@ def train_network(model, criterion, optimizer, train_loader, val_loader, num_epo
             target = target.to(DEVICE)
             optimizer.zero_grad()
             outputs = model(pp)
+            if fine_tune:
+                outputs = autoencoder.decode(outputs)
             if uncertainty:
                 mean = outputs[:, :model.latent_dim]
                 log_var = outputs[:, model.latent_dim:]
@@ -238,6 +265,8 @@ def train_network(model, criterion, optimizer, train_loader, val_loader, num_epo
 
         # Validation Phase
         model.eval()
+        if fine_tune:
+            autoencoder.eval()
         val_loss = 0.0
         with torch.no_grad():
             for batch in tqdm.tqdm(val_loader, desc=f"Validation Epoch {epoch+1}/{num_epochs}"):
@@ -245,6 +274,8 @@ def train_network(model, criterion, optimizer, train_loader, val_loader, num_epo
                 pp = pp.to(DEVICE)
                 target = target.to(DEVICE)
                 outputs = model(pp)
+                if fine_tune:
+                    outputs = autoencoder.decode(outputs)
                 if uncertainty:
                     mean = outputs[:, :model.latent_dim]
                     log_var = outputs[:, model.latent_dim:]
@@ -272,6 +303,8 @@ def train_network(model, criterion, optimizer, train_loader, val_loader, num_epo
         if avg_val_loss < best_val_loss:
             best_val_loss = avg_val_loss
             save_model(model, best_model_path)
+            if fine_tune:
+                save_model(autoencoder, best_model_path.replace('.pth', '_autoencoder.pth'))
             print(f"Model saved with validation loss: {best_val_loss:.4f}")
 
         # Save a checkpoint for resuming
@@ -290,8 +323,14 @@ def train_network(model, criterion, optimizer, train_loader, val_loader, num_epo
     return model
 
 
-def test_network(model, criterion, test_loader, uncertainty=False):
+def test_network(model, criterion, test_loader, uncertainty=False,
+                 fine_tune=False, autoencoder=None):
+    if fine_tune and autoencoder is None:
+        raise ValueError("If fine_tune is True, a pre-trained autoencoder must be provided.")
+
     model.eval()
+    if fine_tune:
+        autoencoder.eval()
     test_loss = 0.0
     with torch.no_grad():
         for batch in tqdm.tqdm(test_loader, desc="Testing"):
@@ -340,6 +379,188 @@ def display_reconstructed_meltpools(model, decoder, data_loader):
                 if user_input.lower() == 'q':
                     return
 
+
+def get_datasets(dataset_type, nn_type, kmeans=False, num_clusters=10000, minibatch=False,
+                 uncertainty=False, fine_tune=False):
+    if uncertainty:
+        MeltpoolDatasetClass = MeltpoolDatasetSampled
+    else:
+        MeltpoolDatasetClass = MeltpoolDataset
+
+    if dataset_type == 'quantum':
+        if nn_type == 'lstm':
+            # Create datasets and dataloaders
+            if kmeans:
+                train_dataset = KMeansMeltpoolDataset(
+                    encoded_clusters_location=f"process_parameters/kmeans/encoded"
+                                              f"_{num_clusters}clusters"
+                                              f"{'_mb' if minibatch else ''}_iso10.npy",
+                    target_latent_vectors_location="process_parameters/train_latent_vectors.pt",
+                    index_location="process_parameters/train_data_index_map.pkl",
+                    cluster_map_location=f"process_parameters/kmeans/train_"
+                                         f"{num_clusters}cluster_mapping.npy",
+                    target_image=fine_tune,
+                    layer_img_num_file="./process_parameters/test_layer_img_map_subsetiso10.pkl",
+                    meltpool_dir="../processed_images"
+                )
+                val_dataset = KMeansMeltpoolDataset(
+                    encoded_clusters_location=f"process_parameters/kmeans/encoded"
+                                              f"_{num_clusters}clusters"
+                                              f"{'_mb' if minibatch else ''}_iso10.npy",
+                    target_latent_vectors_location="process_parameters/val_latent_vectors.pt",
+                    index_location="process_parameters/val_data_index_map.pkl",
+                    cluster_map_location=f"process_parameters/kmeans/val_"
+                                         f"{num_clusters}cluster_mapping.npy",
+                    target_image=fine_tune,
+                    layer_img_num_file="./process_parameters/test_layer_img_map_subsetiso10.pkl",
+                    meltpool_dir="../processed_images"
+                )
+                test_dataset = KMeansMeltpoolDataset(
+                    encoded_clusters_location=f"process_parameters/kmeans/encoded"
+                                              f"_{args.num_clusters}clusters"
+                                              f"{'_mb' if args.minibatch else ''}_iso10.npy",
+                    target_latent_vectors_location="process_parameters/test_latent_vectors.pt",
+                    index_location="process_parameters/test_data_index_map.pkl",
+                    cluster_map_location=f"process_parameters/kmeans/test_"
+                                         f"{args.num_clusters}cluster_mapping.npy",
+                    target_image=fine_tune,
+                    layer_img_num_file="./process_parameters/test_layer_img_map_subsetiso10.pkl",
+                    meltpool_dir="../processed_images"
+                )
+            else:
+                train_dataset = MeltpoolDatasetClass(
+                    data_location="./process_parameters/train_data_quantum_subsetiso10.mmap",
+                    target_latent_vectors_location="./process_parameters/train_latent_vectors.pt",
+                    index_location="./process_parameters/train_data_index_map_subsetiso10.pkl",
+                    data_type='quantum',
+                    merged=False,
+                    target_image=fine_tune,
+                    layer_img_num_file="./process_parameters/test_layer_img_map_subsetiso10.pkl",
+                    meltpool_dir="../processed_images"
+                )
+                val_dataset = MeltpoolDatasetClass(
+                    data_location="./process_parameters/val_data_quantum_subsetiso10.mmap",
+                    target_latent_vectors_location="./process_parameters/val_latent_vectors.pt",
+                    index_location="./process_parameters/val_data_index_map_subsetiso10.pkl",
+                    data_type='quantum',
+                    merged=False,
+                    target_image=fine_tune,
+                    layer_img_num_file="./process_parameters/test_layer_img_map_subsetiso10.pkl",
+                    meltpool_dir="../processed_images"
+                )
+                test_dataset = MeltpoolDatasetClass(
+                    data_location="./process_parameters/test_data_quantum_subsetiso10.mmap",
+                    target_latent_vectors_location="./process_parameters/test_latent_vectors.pt",
+                    index_location="./process_parameters/test_data_index_map_subsetiso10.pkl",
+                    data_type='quantum',
+                    merged=False,
+                    target_image=fine_tune,
+                    layer_img_num_file="./process_parameters/test_layer_img_map_subsetiso10.pkl",
+                    meltpool_dir="../processed_images"
+                )
+        elif nn_type == 'nn':
+            # Create datasets and dataloaders for the NN model
+            # (This dataset has only one row per sample since NN doesn't use sequences)
+            train_dataset = MeltpoolDatasetClass(
+                data_location="./process_parameters/train_data_quantum_subset7_50.npy",
+                target_latent_vectors_location="./process_parameters/train_latent_vectors.pt",
+                index_location="./process_parameters/train_data_index_map_subset7_50.pkl",
+                data_type='quantum',
+                merged=True,
+                target_image=fine_tune,
+                layer_img_num_file="./process_parameters/test_layer_img_map_subset7_50.pkl",
+                meltpool_dir="../processed_images"
+            )
+            val_dataset = MeltpoolDatasetClass(
+                data_location="./process_parameters/val_data_quantum_subset7_50.npy",
+                target_latent_vectors_location="./process_parameters/val_latent_vectors.pt",
+                index_location="./process_parameters/val_data_index_map_subset7_50.pkl",
+                data_type='quantum',
+                merged=True,
+                target_image=fine_tune,
+                layer_img_num_file="./process_parameters/test_layer_img_map_subset7_50.pkl",
+                meltpool_dir="../processed_images"
+            )
+            test_dataset = MeltpoolDatasetClass(
+                data_location="./process_parameters/test_data_quantum_subset7_50.npy",
+                target_latent_vectors_location="./process_parameters/test_latent_vectors.pt",
+                index_location="./process_parameters/test_data_index_map_subset7_50.pkl",
+                data_type='quantum',
+                merged=True,
+                target_image=fine_tune,
+                layer_img_num_file="./process_parameters/test_layer_img_map_subset7_50.pkl",
+                meltpool_dir="../processed_images"
+            )
+        else:
+            raise ValueError("nn_type must be 'lstm' or 'nn'.")
+    else:  # Classical
+        train_dataset = MeltpoolDataset(
+            data_location="./process_parameters/train_data.mmap",
+            target_latent_vectors_location="./process_parameters/train_latent_vectors.pt",
+            index_location="./process_parameters/train_data_index_map.pkl",
+            data_type='classical',
+            merged=True if nn_type == 'nn' else False,
+            target_image=fine_tune,
+            layer_img_num_file="./process_parameters/test_layer_img_map_classical.pkl",
+            meltpool_dir="../processed_images"
+        )
+        val_dataset = MeltpoolDataset(
+            data_location="./process_parameters/val_data.mmap",
+            target_latent_vectors_location="./process_parameters/val_latent_vectors.pt",
+            index_location="./process_parameters/val_data_index_map.pkl",
+            data_type='classical',
+            merged=True if nn_type == 'nn' else False,
+            target_image=fine_tune,
+            layer_img_num_file="./process_parameters/test_layer_img_map_classical.pkl",
+            meltpool_dir="../processed_images"
+        )
+        test_dataset = MeltpoolDataset(
+            data_location="./process_parameters/test_data.mmap",
+            target_latent_vectors_location="./process_parameters/test_latent_vectors.pt",
+            index_location="./process_parameters/test_data_index_map.pkl",
+            data_type='classical',
+            merged=True if nn_type == 'nn' else False,
+            target_image=fine_tune,
+            layer_img_num_file="./process_parameters/test_layer_img_map_classical.pkl",
+            meltpool_dir="../processed_images"
+        )
+
+    return train_dataset, val_dataset, test_dataset
+
+
+def get_model(nn_type, num_parameters, latent_dim, hidden_size, num_layers, drop_prob,
+              uncertainty, fine_tune=False):
+    if nn_type == 'lstm':
+        model = MeltpoolLSTM(
+            num_parameters=num_parameters,
+            latent_vec_dim=latent_dim,
+            hidden_size=hidden_size,
+            num_layers=num_layers,
+            drop_prob=drop_prob,
+            uncertainty_estimation=uncertainty
+        ).to(DEVICE)
+    elif nn_type == 'nn':
+        model = MeltpoolNN(
+            input_size=num_parameters,
+            latent_vec_dim=latent_dim,
+            num_layers=num_layers,
+            hidden_size=hidden_size,
+            drop_prob=drop_prob,
+            uncertainty_estimation=uncertainty
+        ).to(DEVICE)
+    else:
+        raise ValueError("nn_type must be 'lstm' or 'nn'.")
+
+    # if fine tune, also create the autoencoder model
+    if fine_tune:
+        autoencoder = ConvAutoencoder(in_channels=1, latent_dim=latent_dim)
+        load_model(autoencoder, "models/autoencoder_best_BCE512.pth")
+    else:
+        autoencoder = None
+
+    return model, autoencoder
+
+
 if __name__ == "__main__":
 
     # Use argparse for choosing classical or quantum
@@ -363,6 +584,8 @@ if __name__ == "__main__":
     parser.add_argument('--show_decoded', action='store_true', help='If set, display reconstructed meltpool images after testing')
     parser.add_argument('--uncertainty', action='store_true',
                         help='If set, the model will also estimate uncertainty by taking number of shots as an additional input and outputting both mean and variance')
+    parser.add_argument('--fine_tune', action='store_true',
+                        help='If set, fine-tune the model end-to-end with the pre-trained decoder using image reconstruction loss instead of latent vector loss')
     args = parser.parse_args()
 
     # Hyperparameters
@@ -377,6 +600,7 @@ if __name__ == "__main__":
     # num_pps = args.num_pps
     resume_training = args.resume
     uncertainty = args.uncertainty
+    fine_tune_network = args.fine_tune
 
     # Set torch seed for reproducibility
     torch.manual_seed(42)
@@ -404,24 +628,8 @@ if __name__ == "__main__":
             n_parameters = len(PP_TO_USE) * 50  # Flattened sequence length
 
     # Initialize model, loss function, and optimizer
-    if nn_type == 'lstm':
-        model = MeltpoolLSTM(
-            num_parameters=n_parameters,
-            latent_vec_dim=latent_dim,
-            hidden_size=lstm_hidden_size,
-            num_layers=lstm_num_layers,
-            drop_prob=dropout_prob,
-            uncertainty_estimation=uncertainty
-        ).to(DEVICE)
-    else:  # nn_type == 'nn':
-        model = MeltpoolNN(
-            input_size=n_parameters,
-            latent_vec_dim=latent_dim,
-            num_layers=lstm_num_layers,
-            hidden_size=lstm_hidden_size,
-            drop_prob=dropout_prob,
-            uncertainty_estimation=uncertainty
-        ).to(DEVICE)
+    model, autoencoder = get_model(nn_type, n_parameters, latent_dim, lstm_hidden_size,
+                                   lstm_num_layers, dropout_prob, uncertainty)
 
     if uncertainty:
         loss_function = nn.GaussianNLLLoss()
@@ -429,87 +637,18 @@ if __name__ == "__main__":
         loss_function = nn.MSELoss()
     best_model_path = f"models/{args.name}_best.pth"
 
-    if uncertainty:
-        MeltpoolDatasetClass = MeltpoolDatasetSampled
-    else:
-        MeltpoolDatasetClass = MeltpoolDataset
+    # Get train and validation datasets/dataloaders
+    train_dataset, val_dataset, test_dataset = get_datasets(
+        dataset_type=args.dataset,
+        nn_type=nn_type,
+        kmeans=args.kmeans,
+        num_clusters=args.num_clusters,
+        minibatch=args.minibatch,
+        uncertainty=args.uncertainty
+    )
 
+    # ------------------------- Training ------------------------ #
     if not args.test_only:
-        # Get train and validation datasets/dataloaders
-        if args.dataset == 'quantum':
-
-            if nn_type == 'lstm':
-                # Create datasets and dataloaders
-                if args.kmeans:
-                    train_dataset = KMeansMeltpoolDataset(
-                        encoded_clusters_location=f"process_parameters/kmeans/encoded"
-                                                  f"_{args.num_clusters}clusters"
-                                                  f"{'_mb' if args.minibatch else ''}_iso10.npy",
-                        target_latent_vectors_location="process_parameters/train_latent_vectors.pt",
-                        index_location="process_parameters/train_data_index_map.pkl",
-                        cluster_map_location=f"process_parameters/kmeans/train_"
-                                             f"{args.num_clusters}cluster_mapping.npy"
-                    )
-                    val_dataset = KMeansMeltpoolDataset(
-                        encoded_clusters_location=f"process_parameters/kmeans/encoded"
-                                                  f"_{args.num_clusters}clusters"
-                                                  f"{'_mb' if args.minibatch else ''}_iso10.npy",
-                        target_latent_vectors_location="process_parameters/val_latent_vectors.pt",
-                        index_location="process_parameters/val_data_index_map.pkl",
-                        cluster_map_location=f"process_parameters/kmeans/val_"
-                                             f"{args.num_clusters}cluster_mapping.npy"
-                    )
-                else:
-                    train_dataset = MeltpoolDatasetClass(
-                        data_location="./process_parameters/train_data_quantum_subsetiso10.mmap",
-                        target_latent_vectors_location="./process_parameters/train_latent_vectors.pt",
-                        index_location="./process_parameters/train_data_index_map_subsetiso10.pkl",
-                        data_type='quantum',
-                        merged=False
-                    )
-                    val_dataset = MeltpoolDatasetClass(
-                        data_location="./process_parameters/val_data_quantum_subsetiso10.mmap",
-                        target_latent_vectors_location="./process_parameters/val_latent_vectors.pt",
-                        index_location="./process_parameters/val_data_index_map_subsetiso10.pkl",
-                        data_type='quantum',
-                        merged=False
-                    )
-            elif nn_type == 'nn':
-                # Create datasets and dataloaders for the NN model
-                # (This dataset has only one row per sample since NN doesn't use sequences)
-                train_dataset = MeltpoolDatasetClass(
-                    data_location="./process_parameters/train_data_quantum_subset7_50.npy",
-                    target_latent_vectors_location="./process_parameters/train_latent_vectors.pt",
-                    index_location="./process_parameters/train_data_index_map_subset7_50.pkl",
-                    data_type='quantum',
-                    merged=True
-                )
-                val_dataset = MeltpoolDatasetClass(
-                    data_location="./process_parameters/val_data_quantum_subset7_50.npy",
-                    target_latent_vectors_location="./process_parameters/val_latent_vectors.pt",
-                    index_location="./process_parameters/val_data_index_map_subset7_50.pkl",
-                    data_type='quantum',
-                    merged=True
-                )
-            else:
-                raise ValueError("nn_type must be 'lstm' or 'nn'.")
-        else:  # Classical
-            # Create datasets and dataloaders
-
-            train_dataset = MeltpoolDataset(
-                data_location="./process_parameters/train_data.mmap",
-                target_latent_vectors_location="./process_parameters/train_latent_vectors.pt",
-                index_location="./process_parameters/train_data_index_map.pkl",
-                data_type='classical',
-                merged=True if nn_type == 'nn' else False
-            )
-            val_dataset = MeltpoolDataset(
-                data_location="./process_parameters/val_data.mmap",
-                target_latent_vectors_location="./process_parameters/val_latent_vectors.pt",
-                index_location="./process_parameters/val_data_index_map.pkl",
-                data_type='classical',
-                merged=True if nn_type == 'nn' else False
-            )
         train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
         val_loader = DataLoader(val_dataset, batch_size=batch_size, shuffle=False)
 
@@ -527,52 +666,20 @@ if __name__ == "__main__":
             checkpoint_path=f"checkpoints/{nn_type}_checkpoint.pth",
             best_model_path=best_model_path,
             log_dir=log_dir,
-            uncertainty=uncertainty
+            uncertainty=uncertainty,
+            fine_tune=fine_tune_network,
+            autoencoder=autoencoder
         )
 
-    # Get test dataset/dataloaders
-    if args.dataset == 'quantum':
-        if nn_type == 'lstm':
-            if args.kmeans:
-                test_dataset = KMeansMeltpoolDataset(
-                    encoded_clusters_location=f"process_parameters/kmeans/encoded"
-                                              f"_{args.num_clusters}clusters"
-                                              f"{'_mb' if args.minibatch else ''}_iso10.npy",
-                    target_latent_vectors_location="process_parameters/test_latent_vectors.pt",
-                    index_location="process_parameters/test_data_index_map.pkl",
-                    cluster_map_location=f"process_parameters/kmeans/test_"
-                                         f"{args.num_clusters}cluster_mapping.npy"
-                )
-            else:
-                test_dataset = MeltpoolDatasetClass(
-                    data_location="./process_parameters/test_data_quantum_subsetiso10.mmap",
-                    target_latent_vectors_location="./process_parameters/test_latent_vectors.pt",
-                    index_location="./process_parameters/test_data_index_map_subsetiso10.pkl",
-                    data_type='quantum',
-                    merged=False
-                )
-        else:  # nn_type == 'nn':
-            test_dataset = MeltpoolDatasetClass(
-                data_location="./process_parameters/test_data_quantum_subset7_50.npy",
-                target_latent_vectors_location="./process_parameters/test_latent_vectors.pt",
-                index_location="./process_parameters/test_data_index_map_subset7_50.pkl",
-                data_type='quantum',
-                merged=True
-            )
-    else:  # Classical
-        test_dataset = MeltpoolDataset(
-            data_location="./process_parameters/test_data.mmap",
-            target_latent_vectors_location="./process_parameters/test_latent_vectors.pt",
-            index_location="./process_parameters/test_data_index_map.pkl",
-            data_type='classical',
-            merged=True if nn_type == 'nn' else False
-        )
-    test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=False)
-
+    # ------------------------ Testing ------------------------ #
     # Load the trained model for evaluation
     load_model(model, best_model_path)
+    if fine_tune_network:
+        load_model(autoencoder, best_model_path.replace('.pth', '_autoencoder.pth'))
     # Test the model
-    test_network(model, loss_function, test_loader, uncertainty=uncertainty)
+    test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=False)
+    test_network(model, loss_function, test_loader, uncertainty=uncertainty,
+                 fine_tune=fine_tune_network, autoencoder=autoencoder)
 
     if args.show_decoded:
         # Load the pre-trained decoder

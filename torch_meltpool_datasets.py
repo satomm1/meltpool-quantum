@@ -174,8 +174,13 @@ class KMeansMeltpoolDataset(Dataset):
     vectors are also provided as the ground truth for each sample.
     """
 
-    def __init__(self, encoded_clusters_location, target_latent_vectors_location, index_location,
-                 cluster_map_location):
+    def __init__(self, encoded_clusters_location: str,
+                 target_latent_vectors_location: str,
+                 index_location: str,
+                 cluster_map_location: str,
+                 target_image: bool = False,
+                 layer_img_num_file: str = None,
+                 meltpool_dir: str = None):
         """
         Args:
             encoded_clusters_location: The file path to the encoded cluster centers (input
@@ -186,9 +191,30 @@ class KMeansMeltpoolDataset(Dataset):
             latent vector index)
             cluster_map_location: The file path to the cluster map (used to map from sample index to
             cluster center index)
+            target_image: Whether or not we should target the latent vector (False) or the image
+                            (True).
+            layer_img_num_file: The file path to the layer image number mapping (used to map from
+                            sample index to layer image number, only needed if target_image is True)
+            meltpool_dir: Directory path for meltpool images
         """
         # Load the encoded clusters using numpy
         self.encoded_clusters = np.load(encoded_clusters_location)
+
+        self.target_image = target_image
+        self.layer_img_num_map = None
+        self.meltpool_dir = meltpool_dir
+        self.image_transform = None
+        if self.target_image:
+            if layer_img_num_file is None or meltpool_dir is None:
+                raise ValueError("layer_img_num_file must be provided if target_image is True")
+            else:
+                # Load the layer image number mapping with pickle
+                with open(layer_img_num_file, "rb") as f:
+                    self.layer_img_num_map = pickle.load(f)
+                self.image_transform = transforms.Compose([
+                    transforms.Resize((128, 128)),
+                    transforms.ToTensor()
+                ])
 
         # Load the index_location with pickle
         with open(index_location, "rb") as f:
@@ -225,10 +251,26 @@ class KMeansMeltpoolDataset(Dataset):
         # Get the cluster indices corresponding to the given sample index from the cluster_map
         cluster_indices = self.cluster_map[50*idx:50*(idx+1)]
         pp = self.encoded_clusters[cluster_indices]  # Get the encoded cluster center for the cluster index
-        target = self.target_latent_vectors[idx]  # Get the target latent vector
+
+        if self.target_image:
+            target = self._get_image_from_idx(idx)
+        else:
+            target = self.target_latent_vectors[idx]  # Get the target latent vector
 
         pp = torch.tensor(pp, dtype=torch.float32)  # Convert to torch tensors
         return pp, target
+
+    def _get_image_from_idx(self, idx: int):
+        # Get the layer number and image number
+        layer_num, img_num = self.layer_img_num_map[idx]
+
+        # Construct file name from layer number and image number, and load the image
+        img_path = self.meltpool_dir + f"/Processed_L{layer_num:04d}/frame{img_num + 1:05d}.png"
+        image = Image.open(img_path)
+
+        # Convert to tensor
+        image = self.image_transform(image)
+        return image
 
 
 class MeltpoolDatasetSampled(Dataset):
