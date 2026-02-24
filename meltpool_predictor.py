@@ -402,7 +402,7 @@ def get_datasets(dataset_type, nn_type, kmeans=False, num_clusters=10000, num_bl
                     cluster_map_location=f"process_parameters/kmeans/train_"
                                          f"{num_clusters}cluster_mapping.npy",
                     target_image=fine_tune,
-                    layer_img_num_file="./process_parameters/test_layer_img_map_subsetiso10.pkl",
+                    layer_img_num_file="./process_parameters/train_layer_img_map_subsetiso10.pkl",
                     meltpool_dir="../processed_images"
                 )
                 val_dataset = KMeansMeltpoolDataset(
@@ -415,7 +415,7 @@ def get_datasets(dataset_type, nn_type, kmeans=False, num_clusters=10000, num_bl
                     cluster_map_location=f"process_parameters/kmeans/val_"
                                          f"{num_clusters}cluster_mapping.npy",
                     target_image=fine_tune,
-                    layer_img_num_file="./process_parameters/test_layer_img_map_subsetiso10.pkl",
+                    layer_img_num_file="./process_parameters/val_layer_img_map_subsetiso10.pkl",
                     meltpool_dir="../processed_images"
                 )
                 test_dataset = KMeansMeltpoolDataset(
@@ -439,7 +439,7 @@ def get_datasets(dataset_type, nn_type, kmeans=False, num_clusters=10000, num_bl
                     data_type='quantum',
                     merged=False,
                     target_image=fine_tune,
-                    layer_img_num_file="./process_parameters/test_layer_img_map_subsetiso10.pkl",
+                    layer_img_num_file="./process_parameters/train_layer_img_map_subsetiso10.pkl",
                     meltpool_dir="../processed_images"
                 )
                 val_dataset = MeltpoolDatasetClass(
@@ -449,7 +449,7 @@ def get_datasets(dataset_type, nn_type, kmeans=False, num_clusters=10000, num_bl
                     data_type='quantum',
                     merged=False,
                     target_image=fine_tune,
-                    layer_img_num_file="./process_parameters/test_layer_img_map_subsetiso10.pkl",
+                    layer_img_num_file="./process_parameters/val_layer_img_map_subsetiso10.pkl",
                     meltpool_dir="../processed_images"
                 )
                 test_dataset = MeltpoolDatasetClass(
@@ -472,7 +472,7 @@ def get_datasets(dataset_type, nn_type, kmeans=False, num_clusters=10000, num_bl
                 data_type='quantum',
                 merged=True,
                 target_image=fine_tune,
-                layer_img_num_file="./process_parameters/test_layer_img_map_subset7_50.pkl",
+                layer_img_num_file="./process_parameters/train_layer_img_map_subset7_50.pkl",
                 meltpool_dir="../processed_images"
             )
             val_dataset = MeltpoolDatasetClass(
@@ -482,7 +482,7 @@ def get_datasets(dataset_type, nn_type, kmeans=False, num_clusters=10000, num_bl
                 data_type='quantum',
                 merged=True,
                 target_image=fine_tune,
-                layer_img_num_file="./process_parameters/test_layer_img_map_subset7_50.pkl",
+                layer_img_num_file="./process_parameters/val_layer_img_map_subset7_50.pkl",
                 meltpool_dir="../processed_images"
             )
             test_dataset = MeltpoolDatasetClass(
@@ -505,7 +505,7 @@ def get_datasets(dataset_type, nn_type, kmeans=False, num_clusters=10000, num_bl
             data_type='classical',
             merged=True if nn_type == 'nn' else False,
             target_image=fine_tune,
-            layer_img_num_file="./process_parameters/test_layer_img_map_classical.pkl",
+            layer_img_num_file="./process_parameters/train_layer_img_map_classical.pkl",
             meltpool_dir="../processed_images"
         )
         val_dataset = MeltpoolDataset(
@@ -515,7 +515,7 @@ def get_datasets(dataset_type, nn_type, kmeans=False, num_clusters=10000, num_bl
             data_type='classical',
             merged=True if nn_type == 'nn' else False,
             target_image=fine_tune,
-            layer_img_num_file="./process_parameters/test_layer_img_map_classical.pkl",
+            layer_img_num_file="./process_parameters/val_layer_img_map_classical.pkl",
             meltpool_dir="../processed_images"
         )
         test_dataset = MeltpoolDataset(
