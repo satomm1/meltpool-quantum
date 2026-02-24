@@ -305,6 +305,8 @@ if __name__ == "__main__":
     parser.add_argument("--encode", action="store_true", help="Whether to encode the cluster centers into quantum circuits")
     parser.add_argument("--encode_blocks", type=int, default=1, help="Number of blocks to use in "
                                                                      "quantum encoding of cluster centers")
+    parser.add_argument("--encode_alpha", type=float, default=1.0,
+                        help="Alpha parameter to use in quantum encoding of cluster centers")
     parser.add_argument('--map', action="store_true",
                         help="Whether to map each data point to its closest cluster center and save the mapping to a file")
     parser.add_argument('--minibatch', action="store_true",
@@ -330,6 +332,7 @@ if __name__ == "__main__":
         print("Performing quantum encoding of cluster centers...")
         # quantum encode the cluster centers
         encoder = ClusterEncoder(k_means_path, num_blocks=args.encode_blocks,
+                                 alpha=args.encode_alpha,
                                  data_processed_directory=pp_dir,
                                  minibatch=args.minibatch)
         encoder.encode_clusters()
