@@ -1,18 +1,16 @@
 import torch
-from torch.utils.data import DataLoader, Dataset
+from torch.utils.data import DataLoader
 import torch.nn as nn
-from torchvision import transforms
 from torch.utils.tensorboard import SummaryWriter
 
 import tqdm
 import numpy as np
-import pickle
 import matplotlib.pyplot as plt
 import argparse
 
 from autoencoder import ConvAutoencoder
 from torch_meltpool_datasets import MeltpoolDataset, KMeansMeltpoolDataset, MeltpoolDatasetSampled
-from utils import *
+from utils import save_model, load_model
 
 # device
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -27,25 +25,25 @@ class MeltpoolLSTM(nn.Module):
     Configurable to use either all classical inputs or a hybrid quantum-classical approach.
     """
 
-    def __init__(self, num_parameters, latent_dim, lstm_hidden_size=256, lstm_num_layers=2,
-                 dropout_prob=0.2, uncertainty_estimation=False):
+    def __init__(self, num_parameters, latent_vec_dim, hidden_size=256, num_layers=2,
+                 drop_prob=0.2, uncertainty_estimation=False):
         """
         Args:
             num_parameters (int): The number of features in the input sequence (e.g.,
                                     5 machine parameters).
-            latent_dim (int): The dimension of the target 1D latent vector (e.g., 512).
-            lstm_hidden_size (int): The number of features in the LSTM hidden state.
-            lstm_num_layers (int): The number of stacked LSTM layers.
-            dropout_prob (float): Dropout probability for regularization.
+            latent_vec_dim (int): The dimension of the target 1D latent vector (e.g., 512).
+            hidden_size (int): The number of features in the LSTM hidden state.
+            num_layers (int): The number of stacked LSTM layers.
+            drop_prob (float): Dropout probability for regularization.
             uncertainty_estimation (bool): If True, the model will also take the number of shots
                                             as an additional input feature for uncertainty estimation.
         """
         super(MeltpoolLSTM, self).__init__()
 
         self.num_parameters = num_parameters
-        self.latent_dim = latent_dim
-        self.lstm_hidden_size = lstm_hidden_size
-        self.lstm_num_layers = lstm_num_layers
+        self.latent_dim = latent_vec_dim
+        self.lstm_hidden_size = hidden_size
+        self.lstm_num_layers = num_layers
         self.uncertainty_estimation = uncertainty_estimation
 
         # The LSTM layer processes the input sequence.
@@ -55,24 +53,25 @@ class MeltpoolLSTM(nn.Module):
             lstm_input_size += 1  # Add an extra feature for number of shots
         self.lstm = nn.LSTM(
             input_size=lstm_input_size,
-            hidden_size=lstm_hidden_size,
-            num_layers=lstm_num_layers,
+            hidden_size=hidden_size,
+            num_layers=num_layers,
             batch_first=True,  # This is crucial for easier data handling!
-            dropout=dropout_prob if lstm_num_layers > 1 else 0  # Dropout is only applied between LSTM layers
+            dropout=drop_prob if num_layers > 1 else 0
+            # Dropout is only applied between LSTM layers
         )
 
         # Don't need to initialize parameters randomly manually since nn.LSTM already initializes
         # them
 
         # A dropout layer for regularization before the final prediction
-        self.dropout = nn.Dropout(dropout_prob)
+        self.dropout = nn.Dropout(drop_prob)
 
         # The final fully-connected layer that maps the LSTM's output
         # to the desired latent vector dimension.
         output_dim = self.latent_dim
         if self.uncertainty_estimation:
             output_dim *= 2  # If estimating uncertainty, output both mean and variance
-        self.regressor_head = nn.Linear(lstm_hidden_size, output_dim)
+        self.regressor_head = nn.Linear(hidden_size, output_dim)
         self._init_regressor_head()
 
     def _init_regressor_head(self):
@@ -115,23 +114,23 @@ class MeltpoolLSTM(nn.Module):
 class MeltpoolNN(nn.Module):
     """
     A simple NN model for predicting meltpool latent vectors from process parameters. Considers
-    all inputs at once rather than sequentially (like a RNN).
+    all inputs at once rather than sequentially (like an RNN).
     """
 
-    def __init__(self, input_size, latent_dim, num_layers=5, hidden_size=1024, dropout_prob=0.2,
+    def __init__(self, input_size, latent_vec_dim, num_layers=5, hidden_size=1024, drop_prob=0.2,
                  uncertainty_estimation=False):
         """
         Args:
             input_size (int): The number of features in the input nn input
-            latent_dim (int): The dimension of the target 1D latent vector (e.g., 512).
+            latent_vec_dim (int): The dimension of the target 1D latent vector (e.g., 512).
             hidden_size (int): The number of features in the hidden layers.
             num_layers (int): The number of hidden layers in the feed-forward network.
-            dropout_prob (float): Dropout probability for regularization.
+            drop_prob (float): Dropout probability for regularization.
             uncertainty_estimation (bool): If True, the model will also take the number of shots
                                             as an additional input feature for uncertainty estimation.
         """
         super(MeltpoolNN, self).__init__()
-        self.latent_dim = latent_dim
+        self.latent_dim = latent_vec_dim
 
         if uncertainty_estimation:
             input_size += 1  # Add an extra feature for number of shots
@@ -146,11 +145,11 @@ class MeltpoolNN(nn.Module):
                 # All other layers take hidden_size -> hidden_size
                 layers.append(nn.Linear(hidden_size, hidden_size))
             layers.append(nn.ReLU())
-            if dropout_prob > 0:
-                layers.append(nn.Dropout(dropout_prob))
+            if drop_prob > 0:
+                layers.append(nn.Dropout(drop_prob))
 
         # Final layer maps to the latent dimension
-        output_dim = latent_dim
+        output_dim = latent_vec_dim
         if uncertainty_estimation:
             output_dim *= 2  # If estimating uncertainty, output both mean and variance
 
@@ -372,7 +371,7 @@ if __name__ == "__main__":
     lstm_num_layers = args.num_layers
     dropout_prob = 0.2
     batch_size = args.batch_size
-    num_epochs = args.num_epochs
+    n_epochs = args.num_epochs
     learning_rate = args.lr
     nn_type = args.nn_type
     # num_pps = args.num_pps
@@ -392,42 +391,42 @@ if __name__ == "__main__":
     if args.dataset == 'quantum':
         if nn_type == 'lstm':
             print("Using quantum-encoded process parameters with LSTM.")
-            num_parameters = int(3*(len(PP_TO_USE) + 1))
+            n_parameters = int(3 * (len(PP_TO_USE) + 1))
         else:  # nn_type == 'nn':
             print("Using quantum-encoded process parameters with NN.")
             num_qubits =  int(np.ceil(len(PP_TO_USE) * 50 / 3) + 1)
-            num_parameters = num_qubits * 3
+            n_parameters = num_qubits * 3
     else:  # Classical
         print("Using classical process parameters.")
         if nn_type == 'lstm':
-            num_parameters = len(PP_TO_USE)  # Number of process parameters used
+            n_parameters = len(PP_TO_USE)  # Number of process parameters used
         else:  # nn_type == 'nn':
-            num_parameters = len(PP_TO_USE) * 50  # Flattened sequence length
+            n_parameters = len(PP_TO_USE) * 50  # Flattened sequence length
 
     # Initialize model, loss function, and optimizer
     if nn_type == 'lstm':
         model = MeltpoolLSTM(
-            num_parameters=num_parameters,
-            latent_dim=latent_dim,
-            lstm_hidden_size=lstm_hidden_size,
-            lstm_num_layers=lstm_num_layers,
-            dropout_prob=dropout_prob,
+            num_parameters=n_parameters,
+            latent_vec_dim=latent_dim,
+            hidden_size=lstm_hidden_size,
+            num_layers=lstm_num_layers,
+            drop_prob=dropout_prob,
             uncertainty_estimation=uncertainty
         ).to(DEVICE)
     else:  # nn_type == 'nn':
         model = MeltpoolNN(
-            input_size=num_parameters,
-            latent_dim=latent_dim,
+            input_size=n_parameters,
+            latent_vec_dim=latent_dim,
             num_layers=lstm_num_layers,
             hidden_size=lstm_hidden_size,
-            dropout_prob=dropout_prob,
+            drop_prob=dropout_prob,
             uncertainty_estimation=uncertainty
         ).to(DEVICE)
 
     if uncertainty:
-        criterion = nn.GaussianNLLLoss()
+        loss_function = nn.GaussianNLLLoss()
     else:
-        criterion = nn.MSELoss()
+        loss_function = nn.MSELoss()
     best_model_path = f"models/{args.name}_best.pth"
 
     if uncertainty:
@@ -519,11 +518,11 @@ if __name__ == "__main__":
         log_dir = f"runs/{args.name}"
         train_network(
             model=model,
-            criterion=criterion,
+            criterion=loss_function,
             optimizer=optimizer,
             train_loader=train_loader,
             val_loader=val_loader,
-            num_epochs=num_epochs,
+            num_epochs=n_epochs,
             start_from_checkpoint=resume_training,
             checkpoint_path=f"checkpoints/{nn_type}_checkpoint.pth",
             best_model_path=best_model_path,
@@ -573,11 +572,11 @@ if __name__ == "__main__":
     # Load the trained model for evaluation
     load_model(model, best_model_path)
     # Test the model
-    test_network(model, criterion, test_loader, uncertainty=uncertainty)
+    test_network(model, loss_function, test_loader, uncertainty=uncertainty)
 
     if args.show_decoded:
         # Load the pre-trained decoder
-        decoder = ConvAutoencoder(latent_dim=latent_dim).to(DEVICE)
-        load_model(decoder, "models/autoencoder_best_BCE512.pth")
+        decoder_trained = ConvAutoencoder(latent_dim=latent_dim).to(DEVICE)
+        load_model(decoder_trained, "models/autoencoder_best_BCE512.pth")
         # Display reconstructed meltpool images
-        display_reconstructed_meltpools(model, decoder, test_loader)
+        display_reconstructed_meltpools(model, decoder_trained, test_loader)

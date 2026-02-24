@@ -97,10 +97,10 @@ if __name__ == "__main__":
     test_dataloader = torch.utils.data.DataLoader(test_dataset, batch_size=1, shuffle=False)
     c_lstm_model = MeltpoolLSTM(
         num_parameters=10,
-        latent_dim=512,
-        lstm_hidden_size=512,
-        lstm_num_layers=4,
-        dropout_prob=0.2,
+        latent_vec_dim=512,
+        hidden_size=512,
+        num_layers=4,
+        drop_prob=0.2,
         uncertainty_estimation=False
     )
     load_model(c_lstm_model, "models/c_lstm_model.pth")
@@ -120,10 +120,10 @@ if __name__ == "__main__":
     test_dataloader = torch.utils.data.DataLoader(test_dataset, batch_size=1, shuffle=False)
     c_fcnn_model = MeltpoolNN(
         input_size=350,
-        latent_dim=512,
+        latent_vec_dim=512,
         num_layers=4,
         hidden_size=1024,
-        dropout_prob=0.2,
+        drop_prob=0.2,
         uncertainty_estimation=False
     )
     load_model(c_fcnn_model, "models/c_fcnn_model.pth")
@@ -143,10 +143,10 @@ if __name__ == "__main__":
     test_dataloader = torch.utils.data.DataLoader(test_dataset, batch_size=1, shuffle=False)
     q_lstm_model = MeltpoolLSTM(
         num_parameters=33,
-        latent_dim=512,
-        lstm_hidden_size=512,
-        lstm_num_layers=2,
-        dropout_prob=0.2,
+        latent_vec_dim=512,
+        hidden_size=512,
+        num_layers=2,
+        drop_prob=0.2,
         uncertainty_estimation=False
     )
     load_model(q_lstm_model, "models/q_lstm_model.pth")
@@ -166,10 +166,10 @@ if __name__ == "__main__":
     test_dataloader = torch.utils.data.DataLoader(test_dataset, batch_size=1, shuffle=False)
     q_fcnn_model = MeltpoolNN(
         input_size=354,
-        latent_dim=512,
+        latent_vec_dim=512,
         num_layers=4,
         hidden_size=2048,
-        dropout_prob=0.2,
+        drop_prob=0.2,
         uncertainty_estimation=False
     )
     load_model(q_fcnn_model, "models/q_fcnn_model.pth")
