@@ -1,5 +1,5 @@
 import torch
-from skimage.metrics import mean_squared_error, peak_signal_noise_ratio, structural_similarity
+from skimage.metrics import structural_similarity
 from tqdm import tqdm
 
 import os
@@ -32,16 +32,19 @@ def evaluate_model(model, dataloader, decoder):
             latent = model(inputs)
             outputs = decoder.decode(latent)
 
-            outputs = outputs.squeeze()  # Remove channel dimension if present
-            targets = targets.squeeze()  # Remove channel dimension if present
+            # Remove channel dim (for grayscale images)
+            # now outputs and targets should be in shape (batch_size, height, width)
+            outputs = outputs.squeeze(1)
+            targets = targets.squeeze(1)
+
             # Compute metrics for the batch
             mse_batch = compute_mse(outputs, targets)
-            psnr_batch = compute_psnr(outputs, targets)
+            psnr_batch = compute_psnr(outputs, targets, mse_batch)
             ssim_batch = compute_ssim(outputs, targets)
 
-            mse_total += mse_batch * inputs.size(0)
-            psnr_total += psnr_batch * inputs.size(0)
-            ssim_total += ssim_batch * inputs.size(0)
+            mse_total += torch.sum(mse_batch).item()  # Sum MSE over the batch
+            psnr_total += torch.sum(psnr_batch).item()  # Sum PSNR over the batch
+            ssim_total += torch.sum(ssim_batch).item()  # Sum SSIM over the batch
             num_samples += inputs.size(0)
 
     # Average metrics over all samples
@@ -54,20 +57,24 @@ def evaluate_model(model, dataloader, decoder):
 
 
 def compute_mse(outputs, targets):
-    # Compute MSE using SKImage's mean_squared_error function
-    mse = mean_squared_error(targets.cpu().numpy(), outputs.cpu().numpy())
+    # Compute MSE using torch to handle batches
+    mse = torch.mean((outputs - targets) ** 2, dim=[1, 2])
     return mse
 
 
-def compute_psnr(outputs, targets):
-    # Compute PSNR using SKImage's peak_signal_noise_ratio function
-    psnr = peak_signal_noise_ratio(targets.cpu().numpy(), outputs.cpu().numpy(), data_range=1.0)
+def compute_psnr(outputs, targets, mse):
+    # Compute PSNR using torch to handle batches
+    psnr = 10 * torch.log10(1.0 / mse)  # Assuming pixel values are in the range [0, 1]
     return psnr
 
 
 def compute_ssim(outputs, targets):
     # Compute SSIM using SKImage's structural_similarity function
-    ssim = structural_similarity(targets.cpu().numpy(), outputs.cpu().numpy(), data_range=1.0)
+    # Go one by one through the batch since structural_similarity does not support batches
+    ssim = torch.zeros(outputs.size(0))
+    for i in range(outputs.size(0)):
+        ssim[i] = structural_similarity(targets[i].cpu().numpy(), outputs[i].cpu().numpy(),
+                                        data_range=1.0)
     return ssim
 
 
@@ -94,7 +101,7 @@ if __name__ == "__main__":
         layer_img_num_file="./process_parameters/test_layer_img_map_classical.pkl",
         meltpool_dir="../processed_images"
     )
-    test_dataloader = torch.utils.data.DataLoader(test_dataset, batch_size=1, shuffle=False)
+    test_dataloader = torch.utils.data.DataLoader(test_dataset, batch_size=64, shuffle=False)
     c_lstm_model = MeltpoolLSTM(
         num_parameters=10,
         latent_vec_dim=512,
@@ -117,7 +124,7 @@ if __name__ == "__main__":
         layer_img_num_file="./process_parameters/test_layer_img_map_classical.pkl",
         meltpool_dir="../processed_images"
     )
-    test_dataloader = torch.utils.data.DataLoader(test_dataset, batch_size=1, shuffle=False)
+    test_dataloader = torch.utils.data.DataLoader(test_dataset, batch_size=64, shuffle=False)
     c_fcnn_model = MeltpoolNN(
         input_size=350,
         latent_vec_dim=512,
@@ -140,7 +147,7 @@ if __name__ == "__main__":
         layer_img_num_file="./process_parameters/test_layer_img_map_subsetiso10.pkl",
         meltpool_dir="../processed_images"
     )
-    test_dataloader = torch.utils.data.DataLoader(test_dataset, batch_size=1, shuffle=False)
+    test_dataloader = torch.utils.data.DataLoader(test_dataset, batch_size=64, shuffle=False)
     q_lstm_model = MeltpoolLSTM(
         num_parameters=33,
         latent_vec_dim=512,
@@ -163,7 +170,7 @@ if __name__ == "__main__":
         layer_img_num_file="./process_parameters/test_layer_img_map_subset7_50.pkl",
         meltpool_dir="../processed_images"
     )
-    test_dataloader = torch.utils.data.DataLoader(test_dataset, batch_size=1, shuffle=False)
+    test_dataloader = torch.utils.data.DataLoader(test_dataset, batch_size=64, shuffle=False)
     q_fcnn_model = MeltpoolNN(
         input_size=354,
         latent_vec_dim=512,
