@@ -211,7 +211,8 @@ class ClusterEncoder:
         kmeans_dir = os.path.join(self.data_processed_directory, "kmeans")
         encoded_file = os.path.join(kmeans_dir,
                                     f"encoded_{len(self.cluster_centers)}clusters"
-                                    f"{"_mb" if self.minibatch else ""}_iso{self.num_pps}.npy")
+                                    f"{"_mb" if self.minibatch else ""}_iso{self.num_pps}"
+                                    f"_{self.num_blocks}blocks.npy")
         np.save(encoded_file, self.encoded_clusters)
         print(f"Encoded clusters saved to {encoded_file}")
 
@@ -302,6 +303,8 @@ if __name__ == "__main__":
     parser.add_argument("--n_clusters", type=int, default=10000,
                         help="Number of clusters to form in KMeans")
     parser.add_argument("--encode", action="store_true", help="Whether to encode the cluster centers into quantum circuits")
+    parser.add_argument("--encode_blocks", type=int, default=1, help="Number of blocks to use in "
+                                                                     "quantum encoding of cluster centers")
     parser.add_argument('--map', action="store_true",
                         help="Whether to map each data point to its closest cluster center and save the mapping to a file")
     parser.add_argument('--minibatch', action="store_true",
@@ -327,7 +330,8 @@ if __name__ == "__main__":
     if args.encode:
         print("Performing quantum encoding of cluster centers...")
         # quantum encode the cluster centers
-        encoder = ClusterEncoder(k_means_path, num_blocks=1, data_processed_directory=pp_directory,
+        encoder = ClusterEncoder(k_means_path, num_blocks=args.encode_blocks,
+                                 data_processed_directory=pp_directory,
                                  minibatch=args.minibatch)
         encoder.encode_clusters()
 
