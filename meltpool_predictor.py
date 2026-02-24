@@ -533,7 +533,7 @@ def get_datasets(dataset_type, nn_type, kmeans=False, num_clusters=10000, num_bl
 
 
 def get_model(nn_type, num_parameters, latent_dim, hidden_size, num_layers, drop_prob,
-              uncertainty, fine_tune=False):
+              uncertainty, fine_tune=False, model_name=None):
     if nn_type == 'lstm':
         model = MeltpoolLSTM(
             num_parameters=num_parameters,
@@ -559,6 +559,11 @@ def get_model(nn_type, num_parameters, latent_dim, hidden_size, num_layers, drop
     if fine_tune:
         autoencoder = ConvAutoencoder(in_channels=1, latent_dim=latent_dim)
         load_model(autoencoder, "models/autoencoder_best_BCE512.pth")
+        autoencoder.to(DEVICE)
+
+        # load best existing model for predictor as well
+        best_model_path = f"models/{model_name}_best.pth"
+        load_model(model, best_model_path)
     else:
         autoencoder = None
 
@@ -571,7 +576,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Train and evaluate Meltpool LSTM model.")
     parser.add_argument('--dataset', type=str, required=True, choices=['classical', 'quantum'])
     parser.add_argument('--nn_type', type=str, required=True, choices=['lstm', 'nn'], help='Type of neural network to use: lstm or nn')
-    parser.add_argument('--name', type=str, default='lstm', help='Filename to save/load the trained model')
     parser.add_argument('--num_layers', type=int, default=4, help='Number of LSTM/NN layers')
     parser.add_argument('--num_blocks', type=int, default=1, help='Number of blocks used from '
                                                                   'quantum encoding (only applicable for quantum datasets)')
@@ -595,8 +599,8 @@ if __name__ == "__main__":
 
     # Hyperparameters
     latent_dim = 512  # Dimension of the target latent vector
-    lstm_hidden_size = args.hidden_dim
-    lstm_num_layers = args.num_layers
+    hidden_size = args.hidden_dim
+    num_layers = args.num_layers
     dropout_prob = 0.2
     batch_size = args.batch_size
     n_blocks = args.num_blocks
@@ -632,15 +636,23 @@ if __name__ == "__main__":
         else:  # nn_type == 'nn':
             n_parameters = len(PP_TO_USE) * 50  # Flattened sequence length
 
+    if args.kmeans:
+        name = f"{nn_type}_{args.dataset}_kmeans_{args.num_clusters}_{num_layers}layers" \
+               f"{hidden_size}_{learning_rate}{n_blocks}blocks"
+    else:
+        name = f"{nn_type}_{args.dataset}_{num_layers}layers{hidden_size}_{learning_rate}_{n_blocks}blocks"
+
     # Initialize model, loss function, and optimizer
-    model, autoencoder = get_model(nn_type, n_parameters, latent_dim, lstm_hidden_size,
-                                   lstm_num_layers, dropout_prob, uncertainty)
+    model, autoencoder = get_model(nn_type, n_parameters, latent_dim, hidden_size,
+                                   num_layers, dropout_prob, uncertainty,
+                                   fine_tune=fine_tune_network,
+                                   model_name=name)
 
     if uncertainty:
         loss_function = nn.GaussianNLLLoss()
     else:
         loss_function = nn.MSELoss()
-    best_model_path = f"models/{args.name}_best.pth"
+    best_model_path = f"models/{name}_best{'_ft' if fine_tune_network else ''}.pth"
 
     # Get train and validation datasets/dataloaders
     train_dataset, val_dataset, test_dataset = get_datasets(
@@ -660,7 +672,7 @@ if __name__ == "__main__":
 
         # Train the model
         optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate)
-        log_dir = f"runs/{args.name}"
+        log_dir = f"runs/{name}"
         train_network(
             model=model,
             criterion=loss_function,
