@@ -2,7 +2,6 @@ from encoder import SimulatorProcessParameterEncoder
 
 from sklearn.cluster import MiniBatchKMeans, KMeans
 import numpy as np
-import pandas as pd
 import matplotlib.pyplot as plt
 import tqdm
 
@@ -11,7 +10,7 @@ import time
 import pickle
 import argparse
 
-from utils import PP_TO_USE_10, compute_all_pp
+from utils import PP_TO_USE_10
 PP_TO_USE = PP_TO_USE_10
 
 class ClusterParameters:
@@ -83,7 +82,7 @@ class ClusterParameters:
 
         distances = kmeans.transform(sample_data)
 
-        # Plot histogram of distances to closest cluster center
+        # Plot histogram of distances to the closest cluster center
         closest_distances = np.min(distances, axis=1)
         plt.hist(closest_distances, bins=50)
         plt.title("Histogram of Distances to Closest Cluster Center")
@@ -227,6 +226,7 @@ def map_data_to_clusters(kmeans, pp_directory, num_clusters=10000):
         kmeans: Fitted KMeans object containing the cluster centers
         pp_directory: Directory where the process parameters data is stored
             num_clusters: Number of clusters in the KMeans model
+        num_clusters: Number of clusters in the KMeans model
 
     Returns:
         None
@@ -312,9 +312,9 @@ if __name__ == "__main__":
     parser.add_argument('--round_decimals', type=int, default=3, )
     args = parser.parse_args()
 
-    xypt_directory = "./process_parameters/XYPT_commands"
-    pp_directory = "./process_parameters"
-    kmeans_directory = os.path.join(pp_directory, "kmeans")
+    xypt_dir = "./process_parameters/XYPT_commands"
+    pp_dir = "./process_parameters"
+    kmeans_directory = os.path.join(pp_dir, "kmeans")
     k_means_path = os.path.join(kmeans_directory, f"kmeans{"mb" if args.minibatch else ""}"
                                                   f"_{args.n_clusters}_clusters.pkl")
 
@@ -322,16 +322,15 @@ if __name__ == "__main__":
 
     if args.kmeans:
         print("Performing KMeans clustering of process parameters...")
-        clusterer = ClusterParameters(xypt_directory, pp_directory, minibatch=args.minibatch,
+        clusterer = ClusterParameters(xypt_dir, pp_dir, minibatch=args.minibatch,
                                       round_decimals=args.round_decimals)
-        kmeans = clusterer.cluster(n_clusters=args.n_clusters, save=True)
-        # clusterer.evaluate_clustering(kmeans)
+        kmeans_fitted = clusterer.cluster(n_clusters=args.n_clusters, save=True)
 
     if args.encode:
         print("Performing quantum encoding of cluster centers...")
         # quantum encode the cluster centers
         encoder = ClusterEncoder(k_means_path, num_blocks=args.encode_blocks,
-                                 data_processed_directory=pp_directory,
+                                 data_processed_directory=pp_dir,
                                  minibatch=args.minibatch)
         encoder.encode_clusters()
 
@@ -340,6 +339,6 @@ if __name__ == "__main__":
         # This is used in the PyTorch Dataset to quickly load the correct encoded cluster center for
         # each data point during training
         if os.path.exists(k_means_path):
-            with open(k_means_path, 'rb') as f:
-                kmeans = pickle.load(f)
-            map_data_to_clusters(kmeans, pp_directory, num_clusters=args.n_clusters)
+            with open(k_means_path, 'rb') as file:
+                kmeans_fitted = pickle.load(file)
+            map_data_to_clusters(kmeans_fitted, pp_dir, num_clusters=args.n_clusters)
