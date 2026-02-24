@@ -662,7 +662,8 @@ if __name__ == "__main__":
         num_clusters=args.num_clusters,
         num_blocks=n_blocks,
         minibatch=args.minibatch,
-        uncertainty=args.uncertainty
+        uncertainty=args.uncertainty,
+        fine_tune=fine_tune_network
     )
 
     # ------------------------- Training ------------------------ #
