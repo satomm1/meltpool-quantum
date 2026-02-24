@@ -421,7 +421,7 @@ def get_datasets(dataset_type, nn_type, kmeans=False, num_clusters=10000, num_bl
                 test_dataset = KMeansMeltpoolDataset(
                     encoded_clusters_location=f"process_parameters/kmeans/encoded"
                                               f"_{num_clusters}clusters"
-                                              f"{'_mb' if args.minibatch else ''}_iso10._"
+                                              f"{'_mb' if args.minibatch else ''}_iso10_"
                                               f"{num_blocks}blocks.npy",
                     target_latent_vectors_location="process_parameters/test_latent_vectors.pt",
                     index_location="process_parameters/test_data_index_map.pkl",
