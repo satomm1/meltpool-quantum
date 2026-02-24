@@ -158,7 +158,7 @@ class MeltpoolDataset(Dataset):
         layer_num, img_num = self.layer_img_num_map[idx]
 
         # Construct file name from layer number and image number, and load the image
-        img_path = self.meltpool_dir + f"/Processed_L{layer_num:04d}/frame{idx + 1:05d}.png"
+        img_path = self.meltpool_dir + f"/Processed_L{layer_num:04d}/frame{img_num + 1:05d}.png"
         image = Image.open(img_path)
 
         # Convert to tensor
