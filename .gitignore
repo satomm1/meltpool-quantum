@@ -158,4 +158,4 @@ runs/
 processed_images/
 
 # Quantum encoding results
-/quantum_results
+/evaluation_results
