@@ -4,7 +4,7 @@ from tqdm import tqdm
 
 import os
 
-from torch_meltpool_datasets import MeltpoolDataset
+from torch_meltpool_datasets import MeltpoolDataset, KMeansMeltpoolDataset
 from meltpool_predictor import MeltpoolLSTM, MeltpoolNN
 from autoencoder import ConvAutoencoder
 from utils import load_model
@@ -159,6 +159,22 @@ if __name__ == "__main__":
     load_model(q_lstm_model, "models/q_lstm_model.pth")
     q_lstm_metrics = evaluate_model(q_lstm_model, test_dataloader, trained_decoder)
 
+    # ----- 4. Quantum LSTM with K-Means -----
+    test_dataset = KMeansMeltpoolDataset(
+        encoded_clusters_location=f"process_parameters/kmeans/encoded"
+                                  f"_{50000}clusters_mb_iso10.npy",
+        target_latent_vectors_location="process_parameters/test_latent_vectors.pt",
+        index_location="process_parameters/test_data_index_map.pkl",
+        cluster_map_location=f"process_parameters/kmeans/test_"
+                             f"50000cluster_mapping.npy",
+        target_image=True,
+        layer_img_num_file="./process_parameters/test_layer_img_map_subsetiso10.pkl",
+        meltpool_dir="../processed_images"
+    )
+    test_dataloader = torch.utils.data.DataLoader(test_dataset, batch_size=64, shuffle=False)
+    load_model(q_lstm_model, "models/q_lstm_kmeans_model.pth")
+    q_lstm_kmeans_metrics = evaluate_model(q_lstm_model, test_dataloader, trained_decoder)
+
     # ----- 4. Quantum FCNN -----
     test_dataset = MeltpoolDataset(
         data_location="./process_parameters/test_data_quantum_subset7_50.npy",
@@ -186,23 +202,37 @@ if __name__ == "__main__":
     print("Evaluation Results:")
     print("Model\tMSE\tPSNR\tSSIM")
     print(
-        f"Classical LSTM\t{c_lstm_metrics['MSE']:.4f}\t{c_lstm_metrics['PSNR']:.4f}\t{c_lstm_metrics['SSIM']:.4f}")
+        f"Classical LSTM\t{c_lstm_metrics['MSE']:.8f}\t{c_lstm_metrics['PSNR']:.4f}\t"
+        f"{c_lstm_metrics['SSIM']:.4f}")
     print(
-        f"Classical FCNN\t{c_fcnn_metrics['MSE']:.4f}\t{c_fcnn_metrics['PSNR']:.4f}\t{c_fcnn_metrics['SSIM']:.4f}")
+        f"Classical FCNN\t{c_fcnn_metrics['MSE']:.8f}\t{c_fcnn_metrics['PSNR']:.4f}\
+        t{c_fcnn_metrics['SSIM']:.4f}")
     print(
-        f"Quantum LSTM\t{q_lstm_metrics['MSE']:.4f}\t{q_lstm_metrics['PSNR']:.4f}\t{q_lstm_metrics['SSIM']:.4f}")
+        f"Quantum LSTM\t{q_lstm_metrics['MSE']:.8f}\t{q_lstm_metrics['PSNR']:.4f}\
+        t{q_lstm_metrics['SSIM']:.4f}")
     print(
-        f"Quantum FCNN\t{q_fcnn_metrics['MSE']:.4f}\t{q_fcnn_metrics['PSNR']:.4f}\t{q_fcnn_metrics['SSIM']:.4f}")
+        f"Quantum LSTM with K-Means\t{q_lstm_kmeans_metrics['MSE']:.8f}\
+        t{q_lstm_kmeans_metrics['PSNR']:.4f}\t{q_lstm_kmeans_metrics['SSIM']:.4f}")
+    print(
+        f"Quantum FCNN\t{q_fcnn_metrics['MSE']:.8f}\t{q_fcnn_metrics['PSNR']:.4f}\
+        t{q_fcnn_metrics['SSIM']:.4f}")
 
     # Save results to a file
     os.makedirs("evaluation_results", exist_ok=True)
     with open("evaluation_results/metrics.txt", "w") as f:
         f.write("Model\tMSE\tPSNR\tSSIM\n")
         f.write(
-            f"Classical LSTM\t{c_lstm_metrics['MSE']:.4f}\t{c_lstm_metrics['PSNR']:.4f}\t{c_lstm_metrics['SSIM']:.4f}\n")
+            f"Classical LSTM\t{c_lstm_metrics['MSE']:.8f}\t{c_lstm_metrics['PSNR']:.4f}\
+            t{c_lstm_metrics['SSIM']:.4f}\n")
         f.write(
-            f"Classical FCNN\t{c_fcnn_metrics['MSE']:.4f}\t{c_fcnn_metrics['PSNR']:.4f}\t{c_fcnn_metrics['SSIM']:.4f}\n")
+            f"Classical FCNN\t{c_fcnn_metrics['MSE']:.8f}\t{c_fcnn_metrics['PSNR']:.4f}\
+            t{c_fcnn_metrics['SSIM']:.4f}\n")
         f.write(
-            f"Quantum LSTM\t{q_lstm_metrics['MSE']:.4f}\t{q_lstm_metrics['PSNR']:.4f}\t{q_lstm_metrics['SSIM']:.4f}\n")
+            f"Quantum LSTM\t{q_lstm_metrics['MSE']:.8f}\t{q_lstm_metrics['PSNR']:.4f}\
+            t{q_lstm_metrics['SSIM']:.4f}\n")
         f.write(
-            f"Quantum FCNN\t{q_fcnn_metrics['MSE']:.4f}\t{q_fcnn_metrics['PSNR']:.4f}\t{q_fcnn_metrics['SSIM']:.4f}\n")
+            f"Quantum LSTM with K-Means\t{q_lstm_kmeans_metrics['MSE']:.8f}\
+            t{q_lstm_kmeans_metrics['PSNR']:.4f}\t{q_lstm_kmeans_metrics['SSIM']:.4f}\n")
+        f.write(
+            f"Quantum FCNN\t{q_fcnn_metrics['MSE']:.8f}\t{q_fcnn_metrics['PSNR']:.4f}\
+            t{q_fcnn_metrics['SSIM']:.4f}\n")
