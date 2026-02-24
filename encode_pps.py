@@ -618,10 +618,7 @@ class EncodePPs:
             if layer_num < prev_layer_num:
                 counts = 0  # Reset counts when we move to a new layer
 
-            if dataset == 'test':
-                # For test set also want map to layer_num/img_num so we can evaluate against G.T
-                # image data later
-                layer_im_map_list.append((layer_num, img_num))
+            layer_im_map_list.append((layer_num, img_num))
 
             prev_layer_num = layer_num
             # Now check the full map for this layer_num and img_num
