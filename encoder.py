@@ -786,6 +786,7 @@ if __name__ == "__main__":
                                                alpha=1.0, isotropic=True, merge=False)
 
     # Example set of parameters to encode (length should be equal to num_pps)
+    np.random.seed(42)
     parameter1 = np.random.uniform(0, 1, num_pps).tolist()
     parameter2 = np.random.uniform(0, 1, num_pps).tolist()
     parameters = [parameter1, parameter2]  # Combine the parameter sets into a list
