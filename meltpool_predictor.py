@@ -651,11 +651,14 @@ if __name__ == "__main__":
                                    fine_tune=fine_tune_network,
                                    model_name=name)
 
+    if fine_tune_network:
+        name = f"{name}_ft"
+
     if uncertainty:
         loss_function = nn.GaussianNLLLoss()
     else:
         loss_function = nn.MSELoss()
-    best_model_path = f"models/{name}_best{'_ft' if fine_tune_network else ''}.pth"
+    best_model_path = f"models/{name}_best.pth"
 
     # Get train and validation datasets/dataloaders
     train_dataset, val_dataset, test_dataset = get_datasets(
