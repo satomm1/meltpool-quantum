@@ -342,4 +342,6 @@ if __name__ == "__main__":
     save_latent_vectors(model, test_dataset, "test", "process_parameters")
 
     # Save image map for test set
+    save_layer_img_map(train_dataset, "train", "process_parameters")
+    save_layer_img_map(val_dataset, "val", "process_parameters")
     save_layer_img_map(test_dataset, "test", "process_parameters")
