@@ -88,7 +88,6 @@ if __name__ == "__main__":
     - SSIM (Structural Similarity Index Measure)
     """
     trained_decoder = ConvAutoencoder(in_channels=1, latent_dim=512)
-    load_model(trained_decoder, "models/autoencoder_best_BCE512.pth")
 
     # ----- 1. Classical LSTM -----
     test_dataset = MeltpoolDataset(
@@ -110,7 +109,9 @@ if __name__ == "__main__":
         drop_prob=0.2,
         uncertainty_estimation=False
     )
-    load_model(c_lstm_model, "models/c_lstm_model.pth")
+    load_model(c_lstm_model, "models/lstm_classical_4layers512_0.001_best_ft.pth")
+    load_model(trained_decoder,
+               "models/lstm_classical_4layers512_0.001_best_ft_autoencoder.pth")
     c_lstm_metrics = evaluate_model(c_lstm_model, test_dataloader, trained_decoder)
 
     # ----- 2. Classical FCNN -----
@@ -133,7 +134,9 @@ if __name__ == "__main__":
         drop_prob=0.2,
         uncertainty_estimation=False
     )
-    load_model(c_fcnn_model, "models/c_fcnn_model.pth")
+    load_model(c_fcnn_model, "models/nn_classical_4layers1024_0.0001_ft_best.pth")
+    load_model(trained_decoder,
+               "models/nn_classical_4layers1024_0.0001_ft_best_autoencoder.pth")
     c_fcnn_metrics = evaluate_model(c_fcnn_model, test_dataloader, trained_decoder)
 
     # ----- 3. Quantum LSTM -----
@@ -156,7 +159,9 @@ if __name__ == "__main__":
         drop_prob=0.2,
         uncertainty_estimation=False
     )
-    load_model(q_lstm_model, "models/q_lstm_model.pth")
+    load_model(q_lstm_model, "models/lstm_quantum_4layers256_0.001_1blocks_best_ft.pth")
+    load_model(trained_decoder,
+               "models/lstm_quantum_4layers256_0.001_1blocks_best_ft_autoencoder.pth")
     q_lstm_metrics = evaluate_model(q_lstm_model, test_dataloader, trained_decoder)
 
     # ----- 4. Quantum LSTM with K-Means -----
@@ -195,7 +200,9 @@ if __name__ == "__main__":
         drop_prob=0.2,
         uncertainty_estimation=False
     )
-    load_model(q_fcnn_model, "models/q_fcnn_model.pth")
+    load_model(q_fcnn_model, "models/nn_quantum_4layers2048_0.0001_1blocks_ft_best.pth")
+    load_model(trained_decoder,
+               "models/nn_quantum_4layers2048_0.0001_1blocks_ft_best_autoencoder.pth")
     q_fcnn_metrics = evaluate_model(q_fcnn_model, test_dataloader, trained_decoder)
 
     # Print results
