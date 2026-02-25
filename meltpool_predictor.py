@@ -638,9 +638,12 @@ if __name__ == "__main__":
 
     if args.kmeans:
         name = f"{nn_type}_{args.dataset}_kmeans_{args.num_clusters}_{num_layers}layers" \
-               f"{hidden_size}_{learning_rate}{n_blocks}blocks"
+               f"{hidden_size}_{learning_rate}"
     else:
-        name = f"{nn_type}_{args.dataset}_{num_layers}layers{hidden_size}_{learning_rate}_{n_blocks}blocks"
+        name = f"{nn_type}_{args.dataset}_{num_layers}layers{hidden_size}_{learning_rate}"
+
+    if args.dataset == 'quantum':
+        name += f"_{n_blocks}blocks"
 
     # Initialize model, loss function, and optimizer
     model, autoencoder = get_model(nn_type, n_parameters, latent_dim, hidden_size,
