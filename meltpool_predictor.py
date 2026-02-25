@@ -338,6 +338,8 @@ def test_network(model, criterion, test_loader, uncertainty=False,
             pp = pp.to(DEVICE)
             target = target.to(DEVICE)
             outputs = model(pp)
+            if fine_tune:
+                outputs = autoencoder.decode(outputs)
             if uncertainty:
                 mean = outputs[:, :model.latent_dim]
                 log_var = outputs[:, model.latent_dim:]
