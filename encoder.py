@@ -1,8 +1,8 @@
 from qiskit.circuit import QuantumCircuit, Parameter, ParameterVector
-from qiskit_aer.primitives import EstimatorV2 as Estimator, SamplerV2 as SimSampler
+from qiskit_aer.primitives import EstimatorV2 as SimEstimator, SamplerV2 as SimSampler
 from qiskit.quantum_info import SparsePauliOp
-from qiskit_ibm_runtime import QiskitRuntimeService, SamplerV2 as Sampler
-from qiskit_ibm_runtime.options import TwirlingOptions, SamplerOptions
+from qiskit_ibm_runtime import QiskitRuntimeService, SamplerV2 as Sampler, EstimatorV2 as Estimator
+from qiskit_ibm_runtime.options import TwirlingOptions, SamplerOptions, EstimatorOptions
 from qiskit.transpiler import generate_preset_pass_manager
 from qiskit_ibm_runtime.fake_provider import FakeTorino
 
@@ -211,8 +211,7 @@ class ProcessParameterEncoder(Encoder):
             param_index += 3
         return param_index
 
-
-    def _get_observables(self):
+    def _get_observables(self, override_num_qubits=None):
         """
         Generates the list of observables (Pauli Operators) for each qubit. Order of observables is
         X1, Y1, Z1, X2, Y2, Z2, ..., Xn, Yn, Zn for n qubits.
@@ -221,11 +220,19 @@ class ProcessParameterEncoder(Encoder):
                         for each qubit.
         """
         observables = []
+
+        if override_num_qubits is not None:
+            num_qubits_to_use = override_num_qubits
+        else:
+            num_qubits_to_use = self.num_qubits
         for qubit in range(self.num_qubits):
             # Compute the local Pauli X/Y/Z for each qubit
-            obs_x = SparsePauliOp.from_sparse_list([("X", [qubit], 1)], num_qubits=self.num_qubits)
-            obs_y = SparsePauliOp.from_sparse_list([("Y", [qubit], 1)], num_qubits=self.num_qubits)
-            obs_z = SparsePauliOp.from_sparse_list([("Z", [qubit], 1)], num_qubits=self.num_qubits)
+            obs_x = SparsePauliOp.from_sparse_list([("X", [qubit], 1)],
+                                                   num_qubits=num_qubits_to_use)
+            obs_y = SparsePauliOp.from_sparse_list([("Y", [qubit], 1)],
+                                                   num_qubits=num_qubits_to_use)
+            obs_z = SparsePauliOp.from_sparse_list([("Z", [qubit], 1)],
+                                                   num_qubits=num_qubits_to_use)
             observables.extend([obs_x, obs_y, obs_z])
 
         return observables
@@ -290,7 +297,7 @@ class SimulatorProcessParameterEncoder(ProcessParameterEncoder):
         # Initialize the simulator using Qiskit Aer EstimatorV2
         run_options = {}
         backend_options = {"method": "matrix_product_state"}
-        self.estimator = Estimator(options={
+        self.estimator = SimEstimator(options={
             "run_options": run_options,
             "backend_options": backend_options
         })
@@ -326,6 +333,91 @@ class SimulatorProcessParameterEncoder(ProcessParameterEncoder):
 
             # Compute the expectation values of the observables using the Estimator
             result = self.estimator.run([(bound_circuit, self.observables, [])]).result()
+            results.append(result[0].data.evs)  # Append the expectation values to the results list
+        return results
+
+
+class NoisySimulatorProcessParameterEncoder(ProcessParameterEncoder):
+    """
+    A specific encoder that encodes classical data using parameterized quantum circuits and includes
+    the functionality for running the circuit on a simulator backend. This class inherits from the
+    ProcessParameterEncoder class and implements the run_circuit method to execute the circuit on a
+    simulator.
+
+    This circuit is a noisy version of the SimulatorProcessParameterEncoder, and includes noise
+    models to emulate the noise characteristics of a real quantum device.
+    """
+
+    def __init__(self, num_qubits, num_pps, num_blocks=1, alpha=1.0, isotropic=True, merge=False,
+                 processed_data_directory="process_parameters"
+                 ):
+        super().__init__(num_qubits, num_pps, num_blocks, alpha, isotropic, merge,
+                         processed_data_directory)
+
+        self.backend = None
+        self.pm = None
+        self.estimator = None
+        self.observables = None
+        self._setup_backend()
+
+        backend_qubits = self.backend.num_qubits
+        self.observables = self._get_observables(override_num_qubits=backend_qubits)
+
+    def _setup_backend(self):
+        """
+        Set up the backend for running the circuit on a real quantum device. This method should
+        select an appropriate quantum device from the available options and set up the necessary
+        configurations for running the circuit on that device.
+
+        Also sets up the preset pass manager for transpiling the circuit for the real device, which
+        can help optimize the circuit for the specific hardware and reduce noise.
+
+        Lastly, creates the SamplerV2 object that will be used to execute the circuit
+        and compute the expectation values of the observables based on the raw counts from the
+        measurements.
+        """
+        self.backend = FakeTorino()
+
+        # Preset Pass Manager for transpilation
+        self.pm = generate_preset_pass_manager(backend=self.backend, optimization_level=3)
+
+        # SamplerV2 Settings
+        # estimator_options = EstimatorOptions()
+        self.estimator = Estimator(mode=self.backend)
+
+    def run_circuit(self, parameters):
+        """
+        Run the circuit using the Estimator and for the given parameters, computes the expectation
+        values of the observables. The parameters should be a list of values that will be used to
+        set the rotation parameters of the gates.
+
+        Multiple sets of parameters can be passed in a list of lists, where each inner list contains
+        the parameter values for a single data point to be encoded and run through the circuit.
+        Returns the quantum encoded state (expectation values of the observables) for each set of
+        parameters in the list.
+        Args:
+            parameters: A list of lists, where each inner list contains the parameter values for a
+            single data point to be encoded and run through the circuit. The length of each inner
+            list should be equal to the number of rotation parameters in the circuit.
+
+        Returns:
+            results: A list of lists, where each inner list contains the expectation values of
+                     the observables for the corresponding set of parameters in the input list.
+        """
+        parameters = self._reformat_parameters(parameters)
+
+        results = []
+        for param_set in parameters:
+            # First ensure the parameters are the correct length
+            self._verify_param_length(param_set)
+
+            self.bind_parameters(param_set)
+            bound_circuit = self.get_bound_circuit()
+            isa_circuit = self.pm.run(bound_circuit)  # Transpile the circuit
+
+            # Compute the expectation values of the observables using the Estimator
+            result = self.estimator.run([(isa_circuit, self.observables, [])]).result()
+
             results.append(result[0].data.evs)  # Append the expectation values to the results list
         return results
 
@@ -542,6 +634,141 @@ class SimulatorSamplerProcessParameterEncoder(SamplerProcessParameterEncoder):
 
         return results
 
+
+class NoisySimulatorSamplerProcessParameterEncoder(SamplerProcessParameterEncoder):
+    """
+    A specific encoder that encodes classical data using parameterized quantum circuits and includes
+    the functionality for running the circuit on a simulator backend. This class inherits from the
+    ProcessParameterEncoder class and implements the run_circuit method to execute the circuit on a
+    simulator.
+
+    Importantly, this encoder uses the Sampler primitive instead of Estimator, which allows us to
+    get the raw counts for each measurement outcome. Results can be used to compute the expectation
+    values of the observables and analyze the noise characteristics due to varying numbers of
+    shots.
+    """
+
+    def __init__(self, num_qubits, num_pps, num_blocks=1, alpha=1.0, isotropic=True, merge=False,
+                 processed_data_directory="process_parameters",
+                 ):
+        super().__init__(num_qubits, num_pps, num_blocks, alpha, isotropic, merge,
+                         processed_data_directory)
+        self.backend = None  # The backend for running the circuit on a fake backen with noise
+        self.pm = None  # The preset pass manager for transpiling the circuit
+        self.sampler = None
+        self._setup_backend()
+
+    def _setup_backend(self, num_shots=4096):
+        """
+        Set up the backend for running the circuit on a real quantum device. This method should
+        select an appropriate quantum device from the available options and set up the necessary
+        configurations for running the circuit on that device.
+
+        Also sets up the preset pass manager for transpiling the circuit for the real device, which
+        can help optimize the circuit for the specific hardware and reduce noise.
+
+        Lastly, creates the SamplerV2 object that will be used to execute the circuit
+        and compute the expectation values of the observables based on the raw counts from the
+        measurements.
+
+        Args:
+            num_shots: The number of shots to use when running the circuit on the real device. This
+                            determines how many times the circuit will be executed to
+        """
+        self.backend = FakeTorino()
+
+        # Preset Pass Manager for transpilation
+        self.pm = generate_preset_pass_manager(backend=self.backend, optimization_level=3)
+
+        # SamplerV2 Settings
+        sampler_options = SamplerOptions(default_shots=num_shots)
+        self.sampler = Sampler(mode=self.backend, options=sampler_options)
+
+    def _set_up_simulator(self):
+        """
+        Sets up the simulator backend (e.g., Qiskit Aer) for running the circuit. Additionally,
+        creates the Sampler object that will be used to execute the circuit and provide the counts
+        of the quantum circuit
+        """
+        # Initialize the simulator using Qiskit Aer SamplerV2
+        run_options = {}
+        if self.num_qubits < 20:
+            method = "statevector"
+        else:
+            method = "matrix_product_state"
+        backend_options = {"method": method}
+        self.sampler = SimSampler(default_shots=4096,
+                                  options={
+                                      "run_options": run_options,
+                                      "backend_options": backend_options
+                                  })
+
+    def run_circuit(self, parameters, shots=None):
+        """
+        Run the circuit using the Sampler and for the given parameters, computes the counts of the
+        possible measurement outcomes. The parameters should be a list of values that will be
+        used to set the rotation parameters of the gates.
+
+        Multiple sets of parameters can be passed in a list of lists, where each inner list contains
+        the parameter values for a single data point to be encoded and run through the circuit.
+
+        Since we are using a Sampler, we have to modify the circuit to include rotations to change
+        the measurement basis for each observable, and then explicitly include a measurement of
+        all the qubits.
+            X Basis: Apply a Hadamard gate before measurement
+            Y Basis: Apply a Sdg gate followed by a Hadamard gate before measurement
+            Z Basis: No additional gates needed before measurement
+
+        Args:
+            parameters: A list of lists, where each inner list contains the parameter values for a
+            single data point to be encoded and run through the circuit. The length of each inner
+            list should be equal to the number of rotation parameters in the circuit.
+            shots: The number of shots to use when running the circuit on the simulator. Can
+                        override the default number of shots specified in the Sampler options.
+
+        Returns:
+            results: A list of lists, where each inner list contains the counts for each measurement
+                        outcome. For each set of process parameters, receive the counts for each
+                        observable (X, Y, Z) for each qubit. These counts can then be used to
+                        compute the expectation values of the observables.
+        """
+        parameters = self._reformat_parameters(parameters)
+
+        pub_list = []
+        for param_set in parameters:
+            # First ensure the parameters are the correct length
+            self._verify_param_length(param_set)
+
+            # Prepare the circuits for each observable by adding the necessary gates to change the
+            # measurement basis
+            x_circuit, y_circuit, z_circuit = self._prepare_circuit_for_sampling(param_set)
+
+            # Transpile the circuits for the real device using the preset pass manager to optimize
+            # for the hardware
+            x_isa_circuit = self.pm.run(x_circuit)
+            y_isa_circuit = self.pm.run(y_circuit)
+            z_isa_circuit = self.pm.run(z_circuit)
+
+            # Combine the circuits into a single list for the Sampler
+            pub_list.append(x_isa_circuit)
+            pub_list.append(y_isa_circuit)
+            pub_list.append(z_isa_circuit)
+
+        # Now that all circuits have been compiled into a single list, we can run them together
+        # in a single job to reduce overhead time
+        if shots is not None:
+            # Override the default number of shots if specified in the method call
+            job = self.sampler.run(pub_list, shots=shots)
+        else:
+            # Use the default number of shots specified in the Sampler options
+            job = self.sampler.run(pub_list)
+        job_result = job.result()
+
+        # Now separate the results for each x/y/z observable and for each set of parameters
+        results = self._process_results(job_result)
+
+        exp_val = self._compute_expectation_values(results)
+        return exp_val
 
 class QuantumComputerProcessParameterEncoder(SamplerProcessParameterEncoder):
     """
@@ -785,20 +1012,30 @@ if __name__ == "__main__":
     encoder = SimulatorProcessParameterEncoder(num_qubits=num_qubits, num_pps=num_pps, num_blocks=1,
                                                alpha=1.0, isotropic=True, merge=False)
 
+    noisy_encoder = NoisySimulatorProcessParameterEncoder(num_qubits=num_qubits, num_pps=num_pps,
+                                                          num_blocks=1, alpha=1.0, isotropic=True,
+                                                          merge=False)
+
     # Example set of parameters to encode (length should be equal to num_pps)
     np.random.seed(42)
     parameter1 = np.random.uniform(0, 1, num_pps).tolist()
     parameter2 = np.random.uniform(0, 1, num_pps).tolist()
     parameters = [parameter1, parameter2]  # Combine the parameter sets into a list
+
+    print('-' * 50 + "Estimator Results" + '-' * 50)
     results = encoder.run_circuit(parameters)
     for result in results:
         print("Expectation values of observables for set:\r\n", result)
 
-    sampler_encoder = SimulatorSamplerProcessParameterEncoder(num_qubits=num_qubits,
+    sampler_encoder = NoisySimulatorSamplerProcessParameterEncoder(num_qubits=num_qubits,
                                                               num_pps=num_pps, num_blocks=1,
                                                               alpha=1.0, isotropic=True,
                                                               merge=False)
     sampler_results = sampler_encoder.run_circuit(parameters, shots=4096)
+
+    print('-' * 50 + "Sampler Results" + '-' * 50)
+    for result in sampler_results:
+        print("Expectation values of observables for set:\r\n", result)
 
     # Now use the QuantumComputerProcessParameterEncoder to run on a real device
     quantum_encoder = QuantumComputerProcessParameterEncoder(num_qubits=num_qubits, num_pps=num_pps,
