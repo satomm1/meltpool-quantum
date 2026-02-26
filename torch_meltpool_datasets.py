@@ -27,7 +27,8 @@ class MeltpoolDataset(Dataset):
                  merged: bool = False,
                  target_image: bool = False,
                  layer_img_num_file: str = None,
-                 meltpool_dir: str = None
+                 meltpool_dir: str = None,
+                 prev_time_steps: int = 50
                  ):
         """
         A dataset class for melt pool process parameter data and target latent vectors.
@@ -47,11 +48,20 @@ class MeltpoolDataset(Dataset):
             layer_img_num_file: The file path to the layer image number mapping (used to map from
                             sample index to layer image number, only needed if target_image is True)
             meltpool_dir: Directory path for meltpool images
+            prev_time_steps: The number of previous time steps to include in the input features
+                                for each sample (default is 50)
         """
         if data_type not in ['classical', 'quantum']:
             raise ValueError("data_type must be either 'classical' or 'quantum'")
         self.data_type = data_type
         self.merged = merged
+
+        if prev_time_steps > 50 or prev_time_steps <= 0:
+            raise ValueError("prev_time_steps must be between 1 and 50")
+        elif prev_time_steps != 50 and self.merged:
+            raise ValueError(
+                "prev_time_steps must be 50 if merged is True, since merging is done over 50 time steps")
+        self.prev_time_steps = prev_time_steps
 
         self.target_image = target_image
         self.layer_img_num_map = None
@@ -128,7 +138,8 @@ class MeltpoolDataset(Dataset):
         """
         # Get the input features for the given index
         if self.data_type == 'classical':
-            pp = self.x[idx*50:(idx+1)*50] # Get the 50 time steps for the given index
+            # Get only the self.prev_time_steps time steps for the given index (e.g., if prev_time_steps is 10, get the last 10 time steps)
+            pp = self.x[(idx + 1) * 50 - self.prev_time_steps:(idx + 1) * 50]
             if self.merged:
                 pp = pp[:, [PP_TO_USE_10.index(pp_name) for pp_name in PP_TO_USE_7]]
                 pp = pp.flatten() # Flatten the 50 time steps into a single vector
@@ -141,7 +152,8 @@ class MeltpoolDataset(Dataset):
             if self.merged:
                 pp = self.x[idx]
             else:
-                pp = self.x[idx*50:(idx+1)*50] # Get the 50 time steps for the given index
+                # Get only the self.prev_time_steps time steps for the given index (e.g., if prev_time_steps is 10, get the last 10 time steps)
+                pp = self.x[(idx + 1) * 50 - self.prev_time_steps:(idx + 1) * 50]
 
             latent_index = self.index_map[idx]
 
@@ -180,7 +192,8 @@ class KMeansMeltpoolDataset(Dataset):
                  cluster_map_location: str,
                  target_image: bool = False,
                  layer_img_num_file: str = None,
-                 meltpool_dir: str = None):
+                 meltpool_dir: str = None,
+                 prev_time_steps: int = 50):
         """
         Args:
             encoded_clusters_location: The file path to the encoded cluster centers (input
@@ -196,9 +209,15 @@ class KMeansMeltpoolDataset(Dataset):
             layer_img_num_file: The file path to the layer image number mapping (used to map from
                             sample index to layer image number, only needed if target_image is True)
             meltpool_dir: Directory path for meltpool images
+                prev_time_steps: The number of previous time steps to include in the input features
+                                    for each sample (default is 50)
         """
         # Load the encoded clusters using numpy
         self.encoded_clusters = np.load(encoded_clusters_location)
+
+        if prev_time_steps > 50 or prev_time_steps <= 0:
+            raise ValueError("prev_time_steps must be between 1 and 50")
+        self.prev_time_steps = prev_time_steps
 
         self.target_image = target_image
         self.layer_img_num_map = None
@@ -249,7 +268,7 @@ class KMeansMeltpoolDataset(Dataset):
             idx: The index of the sample to retrieve
         """
         # Get the cluster indices corresponding to the given sample index from the cluster_map
-        cluster_indices = self.cluster_map[50*idx:50*(idx+1)]
+        cluster_indices = self.cluster_map[50 * (idx + 1) - self.prev_time_steps:50 * (idx + 1)]
         pp = self.encoded_clusters[cluster_indices]  # Get the encoded cluster center for the cluster index
 
         if self.target_image:

@@ -384,7 +384,7 @@ def display_reconstructed_meltpools(model, decoder, data_loader):
 
 def get_datasets(dataset_type, nn_type, kmeans=False, num_clusters=10000, num_blocks=1,
                  minibatch=False,
-                 uncertainty=False, fine_tune=False):
+                 uncertainty=False, fine_tune=False, prev_t=50):
     if uncertainty:
         MeltpoolDatasetClass = MeltpoolDatasetSampled
     else:
@@ -405,7 +405,8 @@ def get_datasets(dataset_type, nn_type, kmeans=False, num_clusters=10000, num_bl
                                          f"{num_clusters}cluster_mapping.npy",
                     target_image=fine_tune,
                     layer_img_num_file="./process_parameters/train_layer_img_map_subsetiso10.pkl",
-                    meltpool_dir="../processed_images"
+                    meltpool_dir="../processed_images",
+                    prev_time_steps=prev_t
                 )
                 val_dataset = KMeansMeltpoolDataset(
                     encoded_clusters_location=f"process_parameters/kmeans/encoded"
@@ -418,7 +419,8 @@ def get_datasets(dataset_type, nn_type, kmeans=False, num_clusters=10000, num_bl
                                          f"{num_clusters}cluster_mapping.npy",
                     target_image=fine_tune,
                     layer_img_num_file="./process_parameters/val_layer_img_map_subsetiso10.pkl",
-                    meltpool_dir="../processed_images"
+                    meltpool_dir="../processed_images",
+                    prev_time_steps=prev_t
                 )
                 test_dataset = KMeansMeltpoolDataset(
                     encoded_clusters_location=f"process_parameters/kmeans/encoded"
@@ -431,7 +433,8 @@ def get_datasets(dataset_type, nn_type, kmeans=False, num_clusters=10000, num_bl
                                          f"{num_clusters}cluster_mapping.npy",
                     target_image=fine_tune,
                     layer_img_num_file="./process_parameters/test_layer_img_map_subsetiso10.pkl",
-                    meltpool_dir="../processed_images"
+                    meltpool_dir="../processed_images",
+                    prev_time_steps=prev_t
                 )
             else:
                 train_dataset = MeltpoolDatasetClass(
@@ -442,7 +445,8 @@ def get_datasets(dataset_type, nn_type, kmeans=False, num_clusters=10000, num_bl
                     merged=False,
                     target_image=fine_tune,
                     layer_img_num_file="./process_parameters/train_layer_img_map_subsetiso10.pkl",
-                    meltpool_dir="../processed_images"
+                    meltpool_dir="../processed_images",
+                    prev_time_steps=prev_t
                 )
                 val_dataset = MeltpoolDatasetClass(
                     data_location="./process_parameters/val_data_quantum_subsetiso10.mmap",
@@ -452,7 +456,8 @@ def get_datasets(dataset_type, nn_type, kmeans=False, num_clusters=10000, num_bl
                     merged=False,
                     target_image=fine_tune,
                     layer_img_num_file="./process_parameters/val_layer_img_map_subsetiso10.pkl",
-                    meltpool_dir="../processed_images"
+                    meltpool_dir="../processed_images",
+                    prev_time_steps=prev_t
                 )
                 test_dataset = MeltpoolDatasetClass(
                     data_location="./process_parameters/test_data_quantum_subsetiso10.mmap",
@@ -462,7 +467,8 @@ def get_datasets(dataset_type, nn_type, kmeans=False, num_clusters=10000, num_bl
                     merged=False,
                     target_image=fine_tune,
                     layer_img_num_file="./process_parameters/test_layer_img_map_subsetiso10.pkl",
-                    meltpool_dir="../processed_images"
+                    meltpool_dir="../processed_images",
+                    prev_time_steps=prev_t
                 )
         elif nn_type == 'nn':
             # Create datasets and dataloaders for the NN model
@@ -508,7 +514,8 @@ def get_datasets(dataset_type, nn_type, kmeans=False, num_clusters=10000, num_bl
             merged=True if nn_type == 'nn' else False,
             target_image=fine_tune,
             layer_img_num_file="./process_parameters/train_layer_img_map_classical.pkl",
-            meltpool_dir="../processed_images"
+            meltpool_dir="../processed_images",
+            prev_time_steps=prev_t
         )
         val_dataset = MeltpoolDataset(
             data_location="./process_parameters/val_data.mmap",
@@ -518,7 +525,8 @@ def get_datasets(dataset_type, nn_type, kmeans=False, num_clusters=10000, num_bl
             merged=True if nn_type == 'nn' else False,
             target_image=fine_tune,
             layer_img_num_file="./process_parameters/val_layer_img_map_classical.pkl",
-            meltpool_dir="../processed_images"
+            meltpool_dir="../processed_images",
+            prev_time_steps=prev_t
         )
         test_dataset = MeltpoolDataset(
             data_location="./process_parameters/test_data.mmap",
@@ -528,7 +536,8 @@ def get_datasets(dataset_type, nn_type, kmeans=False, num_clusters=10000, num_bl
             merged=True if nn_type == 'nn' else False,
             target_image=fine_tune,
             layer_img_num_file="./process_parameters/test_layer_img_map_classical.pkl",
-            meltpool_dir="../processed_images"
+            meltpool_dir="../processed_images",
+            prev_time_steps=prev_t
         )
 
     return train_dataset, val_dataset, test_dataset
@@ -585,6 +594,8 @@ if __name__ == "__main__":
     parser.add_argument('--batch_size', type=int, default=64, help='Batch size for training and evaluation')
     parser.add_argument('--lr', type=float, default=0.001, help='Learning rate for the optimizer')
     parser.add_argument('--hidden_dim', type=int, default=256, help='Hidden dimension size for LSTM layers')
+    parser.add_argument('--prev_time_steps', type=int, default=50,
+                        help='Number of previous time steps to use as input for LSTM (only applicable for LSTM model)')
     parser.add_argument('--resume', action='store_true', help='If set, resume training from the last checkpoint')
     parser.add_argument('--kmeans', action='store_true', help='If set, use k-means clustered inputs instead of raw process parameters')
     parser.add_argument('--num_clusters', type=int, default=10000,
@@ -612,6 +623,7 @@ if __name__ == "__main__":
     resume_training = args.resume
     uncertainty = args.uncertainty
     fine_tune_network = args.fine_tune
+    prev_time_steps = args.prev_time_steps
 
     # Set torch seed for reproducibility
     torch.manual_seed(42)
@@ -644,6 +656,9 @@ if __name__ == "__main__":
     else:
         name = f"{nn_type}_{args.dataset}_{num_layers}layers{hidden_size}_{learning_rate}"
 
+    if prev_time_steps != 50 and nn_type == 'lstm':
+        name += f"_{prev_time_steps}timesteps"
+
     if args.dataset == 'quantum':
         name += f"_{n_blocks}blocks"
 
@@ -671,7 +686,8 @@ if __name__ == "__main__":
         num_blocks=n_blocks,
         minibatch=args.minibatch,
         uncertainty=args.uncertainty,
-        fine_tune=fine_tune_network
+        fine_tune=fine_tune_network,
+        prev_t=prev_time_steps
     )
 
     # ------------------------- Training ------------------------ #
