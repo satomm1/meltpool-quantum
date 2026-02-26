@@ -3,6 +3,7 @@ from torch.utils.data import Dataset, DataLoader
 from torchvision import transforms
 from PIL import Image
 import numpy as np
+import json
 
 import pickle
 import time
@@ -312,8 +313,6 @@ class KMeansMeltpoolDataset(Dataset):
         """
         unique_indices, inverse = np.unique(cluster_indices, return_inverse=True)
         unique_encoded = self.encoded_clusters[unique_indices]
-        if unique_indices.size == cluster_indices.size:
-            return unique_encoded
         return unique_encoded[inverse]
 
     def _get_item_sampled(self, idx):
@@ -362,6 +361,61 @@ class KMeansMeltpoolDataset(Dataset):
         # Convert to tensor
         image = self.image_transform(image)
         return image
+
+
+class KMeansPrecomputedDataset(Dataset):
+    """
+    Dataset for precomputed expectation-value features produced by
+    precompute_sampled_expectations.py.
+
+    This dataset expects a metadata JSON file that includes memmap shape info and an
+    expanded-index memmap that maps each expanded sample row to the original sample index.
+    """
+
+    def __init__(self,
+                 metadata_location: str,
+                 target_latent_vectors_location: str,
+                 expanded_index_location: str = None,
+                 data_location: str = None):
+        with open(metadata_location, "r", encoding="utf-8") as f:
+            metadata = json.load(f)
+
+        self.metadata = metadata
+        self.data_location = data_location or metadata["data_path"]
+        self.expanded_index_location = expanded_index_location or metadata["expanded_index_path"]
+
+        if "shape" not in metadata or len(metadata["shape"]) != 3:
+            raise ValueError("Metadata must include 3D 'shape': [num_samples, prev_time_steps, num_features].")
+
+        self.shape = tuple(metadata["shape"])
+        self.dtype = np.float32 if metadata.get("dtype", "float32") == "float32" else np.float32
+
+        self.x = np.memmap(
+            self.data_location,
+            dtype=self.dtype,
+            mode='r',
+            shape=self.shape
+        )
+
+        self.expanded_index = np.memmap(
+            self.expanded_index_location,
+            dtype=np.int64,
+            mode='r',
+            shape=(self.shape[0],)
+        )
+
+        self.target_latent_vectors = torch.load(target_latent_vectors_location, map_location="cpu")
+
+    def __len__(self):
+        return self.shape[0]
+
+    def __getitem__(self, idx):
+        pp = self.x[idx]
+        original_sample_idx = int(self.expanded_index[idx])
+        target = self.target_latent_vectors[original_sample_idx]
+
+        pp = torch.from_numpy(pp.astype(np.float32, copy=False))
+        return pp, target
 
 
 class MeltpoolDatasetSampled(Dataset):
