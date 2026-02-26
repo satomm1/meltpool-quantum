@@ -154,8 +154,8 @@ if __name__ == "__main__":
     q_lstm_model = MeltpoolLSTM(
         num_parameters=33,
         latent_vec_dim=512,
-        hidden_size=512,
-        num_layers=2,
+        hidden_size=256,
+        num_layers=4,
         drop_prob=0.2,
         uncertainty_estimation=False
     )
