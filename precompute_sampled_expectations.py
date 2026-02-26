@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Optional
 
 import numpy as np
+import tqdm
 
 from utils import compute_all_expectation_values, get_observables
 
@@ -24,7 +25,6 @@ def precompute_kmeans_sampled_expectations(
     num_clusters: int = 50000,
     append_inverse_sqrt_num_shots: bool = True,
     seed: int = 42,
-    progress_every: int = 1000,
     output_dir: Optional[str] = None,
     output_prefix: Optional[str] = None,
 ):
@@ -106,9 +106,8 @@ def precompute_kmeans_sampled_expectations(
         shape=(num_sequences_expanded,),
     )
 
-    for sample_idx in range(num_samples):
-        if progress_every > 0 and (sample_idx % progress_every == 0):
-            print(f"Processing sample {sample_idx}/{num_samples}")
+    for sample_idx in tqdm.tqdm(range(num_samples), desc="Precomputing samples", unit="sample",
+                                mininterval=1.0, maxinterval=10.0):
 
         start = 50 * (sample_idx + 1) - prev_time_steps
         end = 50 * (sample_idx + 1)
@@ -227,7 +226,6 @@ def _build_arg_parser():
     parser.add_argument("--num-qubits", type=int, default=11)
     parser.add_argument("--num-clusters", type=int, default=50000)
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--progress-every", type=int, default=1000)
     return parser
 
 
@@ -248,7 +246,6 @@ if __name__ == "__main__":
         num_clusters=args.num_clusters,
         append_inverse_sqrt_num_shots=True,
         seed=args.seed,
-        progress_every=args.progress_every,
         output_dir=args.output_dir,
         output_prefix=args.output_prefix,
     )
