@@ -4,6 +4,7 @@ import torch.nn as nn
 from qiskit.quantum_info import SparsePauliOp
 
 import numpy as np
+from functools import lru_cache
 
 PP_TO_USE_10 = ['P', 'dX', 'dY', 'VX', 'VY', 'V', 'AX', 'AY', 'A', 'ED']  # Process parameters to use
 PP_TO_USE_7 = ['P', 'dX', 'dY', 'VX', 'VY', 'V', 'ED']  # Process parameters to use
@@ -119,10 +120,16 @@ def compute_expectation_value_np(counts, observable):
         if pauli != 'I':
             mask |= (1 << qubit_index)
 
-    if mask == 0:
-        return 1.0
+    eigenvalues = _get_eigenvalues_for_mask(counts.size, mask)
+    return float(np.dot(eigenvalues, counts) / total_shots)
 
-    bitstrings = np.arange(counts.size, dtype=np.uint64)
+
+@lru_cache(maxsize=512)
+def _get_eigenvalues_for_mask(num_states: int, mask: int):
+    if mask == 0:
+        return np.ones(num_states, dtype=np.float64)
+
+    bitstrings = np.arange(num_states, dtype=np.uint64)
     masked = bitstrings & np.uint64(mask)
 
     if hasattr(np, "bit_count"):
@@ -131,8 +138,53 @@ def compute_expectation_value_np(counts, observable):
         bytes_view = masked.view(np.uint8).reshape(masked.size, -1)
         parity = np.unpackbits(bytes_view, axis=1).sum(axis=1) & 1
 
-    eigenvalues = 1.0 - 2.0 * parity
-    return float(np.dot(eigenvalues, counts) / total_shots)
+    return 1.0 - 2.0 * parity
+
+
+@lru_cache(maxsize=64)
+def _get_observable_precompute(labels, num_states: int):
+    num_observables = len(labels)
+    masks = np.zeros(num_observables, dtype=np.uint64)
+    bases = np.empty(num_observables, dtype=np.int8)
+
+    for i, label in enumerate(labels):
+        mask = 0
+        non_identity_paulis = set()
+        for qubit_index, pauli in enumerate(label):
+            if pauli != 'I':
+                mask |= (1 << qubit_index)
+                non_identity_paulis.add(pauli)
+        masks[i] = np.uint64(mask)
+
+        if len(non_identity_paulis) != 1:
+            raise ValueError("Each observable must use exactly one non-identity Pauli basis.")
+
+        basis_pauli = next(iter(non_identity_paulis))
+        if basis_pauli == 'X':
+            bases[i] = 0
+        elif basis_pauli == 'Y':
+            bases[i] = 1
+        elif basis_pauli == 'Z':
+            bases[i] = 2
+        else:
+            raise ValueError("Observable must contain X, Y, or Z Pauli operators.")
+
+    idx_x = np.where(bases == 0)[0]
+    idx_y = np.where(bases == 1)[0]
+    idx_z = np.where(bases == 2)[0]
+
+    def build_eigenvalues(masks_subset):
+        if masks_subset.size == 0:
+            return None
+        return np.column_stack([
+            _get_eigenvalues_for_mask(num_states, int(mask))
+            for mask in masks_subset
+        ])
+
+    eigen_x = build_eigenvalues(masks[idx_x])
+    eigen_y = build_eigenvalues(masks[idx_y])
+    eigen_z = build_eigenvalues(masks[idx_z])
+    return idx_x, idx_y, idx_z, eigen_x, eigen_y, eigen_z
 
 
 def compute_all_expectation_values(measurement_counts, observables, num_shots):
@@ -150,46 +202,10 @@ def compute_all_expectation_values(measurement_counts, observables, num_shots):
     num_observables = len(observables)
     evs = np.zeros((num_times, num_observables), dtype=np.float64)
 
-    labels = [observable.paulis[0].to_label() for observable in observables]
-    masks = np.zeros(num_observables, dtype=np.uint64)
-    bases = np.empty(num_observables, dtype=np.int8)
-
-    for i, label in enumerate(labels):
-        mask = 0
-        for qubit_index, pauli in enumerate(label):
-            if pauli != 'I':
-                mask |= (1 << qubit_index)
-        masks[i] = np.uint64(mask)
-
-        if 'X' in label:
-            bases[i] = 0
-        elif 'Y' in label:
-            bases[i] = 1
-        elif 'Z' in label:
-            bases[i] = 2
-        else:
-            raise ValueError("Observable must contain X, Y, or Z Pauli operators.")
-
-    bitstrings = np.arange(measurement_counts.shape[2], dtype=np.uint64)
-
-    def build_eigenvalues(masks_subset):
-        if masks_subset.size == 0:
-            return None
-        masked = bitstrings[:, None] & masks_subset[None, :]
-        if hasattr(np, "bit_count"):
-            parity = np.bit_count(masked) & 1
-        else:
-            bytes_view = masked.view(np.uint8).reshape(masked.shape + (-1,))
-            parity = np.unpackbits(bytes_view, axis=-1).sum(axis=-1) & 1
-        return 1.0 - 2.0 * parity
-
-    idx_x = np.where(bases == 0)[0]
-    idx_y = np.where(bases == 1)[0]
-    idx_z = np.where(bases == 2)[0]
-
-    eigen_x = build_eigenvalues(masks[idx_x])
-    eigen_y = build_eigenvalues(masks[idx_y])
-    eigen_z = build_eigenvalues(masks[idx_z])
+    labels = tuple(observable.paulis[0].to_label() for observable in observables)
+    idx_x, idx_y, idx_z, eigen_x, eigen_y, eigen_z = _get_observable_precompute(
+        labels, measurement_counts.shape[2]
+    )
 
     for t in range(num_times):
         x_counts = measurement_counts[t][0]
@@ -205,11 +221,11 @@ def compute_all_expectation_values(measurement_counts, observables, num_shots):
         z_counts_sampled = np.random.multinomial(num_shots, z_counts / z_sum) if z_sum else np.zeros_like(z_counts)
 
         if idx_x.size:
-            evs[t, idx_x] = eigen_x.T @ x_counts_sampled / max(np.sum(x_counts_sampled), 1)
+            evs[t, idx_x] = (eigen_x.T @ x_counts_sampled) / num_shots if x_sum else 0.0
         if idx_y.size:
-            evs[t, idx_y] = eigen_y.T @ y_counts_sampled / max(np.sum(y_counts_sampled), 1)
+            evs[t, idx_y] = (eigen_y.T @ y_counts_sampled) / num_shots if y_sum else 0.0
         if idx_z.size:
-            evs[t, idx_z] = eigen_z.T @ z_counts_sampled / max(np.sum(z_counts_sampled), 1)
+            evs[t, idx_z] = (eigen_z.T @ z_counts_sampled) / num_shots if z_sum else 0.0
 
     return evs
 

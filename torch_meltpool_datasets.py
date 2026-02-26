@@ -1,10 +1,11 @@
 import torch
-from torch.utils.data import Dataset
+from torch.utils.data import Dataset, DataLoader
 from torchvision import transforms
 from PIL import Image
 import numpy as np
 
 import pickle
+import time
 
 from utils import PP_TO_USE_10, PP_TO_USE_7, compute_all_expectation_values, get_observables
 
@@ -305,6 +306,16 @@ class KMeansMeltpoolDataset(Dataset):
         else:
             return self._get_item_estimator(idx)
 
+    def _gather_encoded_clusters(self, cluster_indices):
+        """
+        Gather encoded cluster rows while avoiding repeated memmap reads for duplicate IDs.
+        """
+        unique_indices, inverse = np.unique(cluster_indices, return_inverse=True)
+        unique_encoded = self.encoded_clusters[unique_indices]
+        if unique_indices.size == cluster_indices.size:
+            return unique_encoded
+        return unique_encoded[inverse]
+
     def _get_item_sampled(self, idx):
         """
         Get input features and target for given index using sampled data
@@ -312,13 +323,13 @@ class KMeansMeltpoolDataset(Dataset):
         cluster_indices = self.cluster_map[50 * (idx + 1) - self.prev_time_steps:50 * (idx + 1)]
 
         # extract counts: shape (self.prev_time_steps, 3, 2^num_qubits)
-        counts = self.encoded_clusters[cluster_indices]
+        counts = self._gather_encoded_clusters(cluster_indices)
         num_shots = np.random.randint(self.min_shots,
                                       self.max_shots + 1)  # Randomly sample number of shots between min and max
 
         # Compute expectation values from counts and num_shots to get pp
         pp = compute_all_expectation_values(counts, self.observables, num_shots)
-        pp = torch.tensor(pp, dtype=torch.float32)  # Convert to torch tensors
+        pp = torch.from_numpy(pp.astype(np.float32, copy=False))  # Convert to tensor with minimal copying
         target = self._get_target(idx)
         return pp, target, num_shots
 
@@ -328,9 +339,9 @@ class KMeansMeltpoolDataset(Dataset):
         """
         # Get the cluster indices corresponding to the given sample index from the cluster_map
         cluster_indices = self.cluster_map[50 * (idx + 1) - self.prev_time_steps:50 * (idx + 1)]
-        pp = self.encoded_clusters[
-            cluster_indices]  # Get the encoded cluster center for the cluster index
-        pp = torch.tensor(pp, dtype=torch.float32)  # Convert to torch tensors
+        pp = self._gather_encoded_clusters(
+            cluster_indices)  # Get the encoded cluster center for the cluster index
+        pp = torch.from_numpy(pp.astype(np.float32, copy=False))  # Convert to tensor with minimal copying
         target = self._get_target(idx)
         return pp, target
 
@@ -482,6 +493,14 @@ if __name__ == "__main__":
         min_shots=1024,
         max_shots=2048
     )
+
+    # loader = DataLoader(dataset, batch_size=64, shuffle=False)
+    # prev_t = time.time()
+    # for pp, target, num_shots in loader:
+    #     new_t = time.time()
+    #     print(f"Batch time: {new_t - prev_t:.4f} seconds")
+    #     prev_t = new_t
+
 
     dataset_iter = iter(dataset)
 
