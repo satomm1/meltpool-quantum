@@ -21,6 +21,7 @@ def precompute_kmeans_sampled_expectations(
     num_clusters: int = 50000,
     seed: int = 42,
         output_dir: str = None,
+        dataset: str = "train",
 ):
     """
     Precompute sampled expectation-value features and save to a float32 memmap.
@@ -45,7 +46,8 @@ def precompute_kmeans_sampled_expectations(
         min_shots=min_shots,
         max_shots=max_shots,
         num_clusters=num_clusters,
-        output_dir=output_dir
+        output_dir=output_dir,
+        dataset=dataset
     )
 
     rng = np.random.default_rng(seed)
@@ -85,7 +87,7 @@ def precompute_kmeans_sampled_expectations(
         output_expanded_index_location,
         dtype=np.int64,
         mode="w+",
-        shape=(num_sequences_expanded, 3),
+        shape=(num_sequences_expanded),
     )
 
     for sample_idx in tqdm.tqdm(range(num_samples), desc="Precomputing samples", unit="sample",
@@ -104,7 +106,7 @@ def precompute_kmeans_sampled_expectations(
             output_data[output_idx, :, -1] = np.float32(1.0 / np.sqrt(num_shots))
 
             # Store the mapping from expanded index back to original sample index for reference
-            expanded_index[output_idx] = index_map[sample_idx]
+            expanded_index[output_idx] = sample_idx
 
     output_data.flush()
     expanded_index.flush()
@@ -134,7 +136,6 @@ def precompute_kmeans_sampled_expectations(
     print(f"Saved expanded index memmap: {output_expanded_index_location}")
     print(f"Saved metadata json: {output_metadata_location}")
 
-
 def _resolve_output_paths(
     cluster_map_location: str,
     num_shot_variants_per_sample: int,
@@ -142,9 +143,10 @@ def _resolve_output_paths(
     max_shots: int,
     num_clusters: int,
     output_dir: Optional[str],
+        dataset: str
 ):
     auto_prefix = (
-        f"precomputed_sampled_"
+        f"{dataset}_precomputed_sampled_"
         f"{num_clusters}clusters"
         f"_{num_shot_variants_per_sample}shots_{min_shots}-{max_shots}"
     )
@@ -173,6 +175,7 @@ def _build_arg_parser():
         default=None,
         help="Directory for auto-generated output names when output file paths are omitted.",
     )
+    parser.add_argument("--dataset", type=str, help="[train, val, test]", default="train")
     parser.add_argument("--num-shot-variants-per-sample", type=int, default=5)
     parser.add_argument("--min-shots", type=int, default=1024)
     parser.add_argument("--max-shots", type=int, default=4096)
@@ -195,4 +198,5 @@ if __name__ == "__main__":
         num_clusters=args.num_clusters,
         seed=args.seed,
         output_dir=args.output_dir,
+        dataset=args.dataset,
     )
