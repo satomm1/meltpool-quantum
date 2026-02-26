@@ -279,7 +279,16 @@ def train_network(model, criterion, optimizer, train_loader, val_loader, num_epo
         val_loss = 0.0
         with torch.no_grad():
             for batch in tqdm.tqdm(val_loader, desc=f"Validation Epoch {epoch+1}/{num_epochs}"):
-                pp, target = batch
+                if not uncertainty: 
+                    pp, target = batch
+                else:
+                    pp, target, shots = batch
+                    # Append shots as an additional feature to the input
+                    # pp is of shape (batch_size, seq_len, num_parameters), shots is of shape (batch_size,)
+                    shots = shots.unsqueeze(1).unsqueeze(1).expand(-1, pp.size(1),
+                                                                   -1)  # Shape: (batch_size, seq_len, 1)
+                    pp = torch.cat((pp, shots),
+                                   dim=2)  # New shape: (batch_size, seq_len, num_parameters + 1)
                 pp = pp.to(DEVICE)
                 target = target.to(DEVICE)
                 outputs = model(pp)
