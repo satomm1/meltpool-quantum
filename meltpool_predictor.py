@@ -683,6 +683,9 @@ if __name__ == "__main__":
     if args.dataset == 'quantum':
         name += f"_{n_blocks}blocks"
 
+    if uncertainty:
+        name += "_sampled"
+
     # Initialize model, loss function, and optimizer
     model, autoencoder = get_model(nn_type, n_parameters, latent_dim, hidden_size,
                                    num_layers, dropout_prob, uncertainty,
