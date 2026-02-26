@@ -1,4 +1,4 @@
-from encoder import SimulatorProcessParameterEncoder
+from encoder import SimulatorProcessParameterEncoder, SimulatorSamplerProcessParameterEncoder
 
 from sklearn.cluster import MiniBatchKMeans, KMeans
 import numpy as np
@@ -165,15 +165,20 @@ class ClusterEncoder:
     Encodes the cluster centers into quantum circuits for further processing.
     """
 
-    def __init__(self, kmeans_path, num_blocks=1,
+    def __init__(self,
+                 kmeans_path,
+                 num_blocks=1,
                  data_processed_directory="./process_parameters/",
                  alpha=1.0,
-                 minibatch=False):
+                 minibatch=False,
+                 sample=False
+                 ):
 
         with open(kmeans_path, 'rb') as f:
             kmeans = pickle.load(f)
         self.cluster_centers = kmeans.cluster_centers_
         self.minibatch = minibatch
+        self.sample = sample
 
         self.data_processed_directory = data_processed_directory
 
@@ -182,20 +187,78 @@ class ClusterEncoder:
         self.num_qubits = 11
         self.num_blocks = num_blocks
 
-        # Preallocate array for encoded clusters
-        self.encoded_clusters = np.zeros((kmeans.n_clusters, self.num_qubits * 3), dtype=np.float32)
-
         # Create the quantum enocder
         self.alpha = alpha
-        self.encoder = SimulatorProcessParameterEncoder(num_qubits=self.num_qubits,
+
+        if self.sample:  # Use the Sampler encoder
+            self.encoder = SimulatorSamplerProcessParameterEncoder(num_qubits=self.num_qubits,
+                                                                   num_pps=self.num_pps,
+                                                                   alpha=self.alpha,
+                                                                   num_blocks=self.num_blocks)
+
+            # Preallocate numpy memmap for counts from encoded clusters
+            memmap_shape = (kmeans.n_clusters, 3, 2 ** self.num_qubits)
+            print(f"memmap shape for encoded clusters: {memmap_shape}")
+            kmeans_dir = os.path.join(self.data_processed_directory, "kmeans")
+            memmap_name = os.path.join(kmeans_dir,
+                                       f"encoded_{len(self.cluster_centers)}clusters"
+                                       f"{"_mb" if self.minibatch else ""}_iso{self.num_pps}"
+                                       f"_{self.num_blocks}blocks_sampled.mmap")
+            self.encoded_clusters = np.memmap(memmap_name, dtype=np.uint16, mode='w+',
+                                              shape=memmap_shape)
+        else:  # Use the Estimator encoder
+            self.encoder = SimulatorProcessParameterEncoder(num_qubits=self.num_qubits,
                                                         num_pps=self.num_pps,
                                                         alpha=self.alpha,
                                                         num_blocks=self.num_blocks)
+
+            # Preallocate array for encoded clusters
+            self.encoded_clusters = np.zeros((kmeans.n_clusters, self.num_qubits * 3),
+                                             dtype=np.float32)
 
     def encode_clusters(self):
         """
         Encodes the cluster centers into quantum circuits. Saves the encoded clusters to a file.
 
+        Returns:
+            None
+        """
+        if self.sample:
+            self._encode_sampler()
+        else:
+            self._encode_estimator()
+
+    def _encode_sampler(self):
+        """
+        Encoding when using the Sampler-based encoding method.
+        Returns:
+            None
+        """
+        i = 0
+        for cluster_center in tqdm.tqdm(self.cluster_centers, desc="Encoding cluster centers"):
+            # Perform the encoding and store the result
+            result = self.encoder.run_circuit(cluster_center)
+            x_counts = result[0]['x_counts']
+            y_counts = result[0]['y_counts']
+            z_counts = result[0]['z_counts']
+            for binary_key, count in x_counts.items():
+                state_index = int(binary_key, 2)
+                self.encoded_clusters[i, 0, state_index] = count
+            for binary_key, count in y_counts.items():
+                state_index = int(binary_key, 2)
+                self.encoded_clusters[i, 1, state_index] = count
+            for binary_key, count in z_counts.items():
+                state_index = int(binary_key, 2)
+                self.encoded_clusters[i, 2, state_index] = count
+            i += 1
+
+        # Flush the memmap to ensure all data is written to disk
+        self.encoded_clusters.flush()
+        print(f"Encoded clusters saved to {self.encoded_clusters.filename}")
+
+    def _encode_estimator(self):
+        """
+        Encoding when using the Estimator-based encoding method.
         Returns:
             None
         """
@@ -214,7 +277,6 @@ class ClusterEncoder:
                                     f"_{self.num_blocks}blocks.npy")
         np.save(encoded_file, self.encoded_clusters)
         print(f"Encoded clusters saved to {encoded_file}")
-
 
 def map_data_to_clusters(kmeans, pp_directory, num_clusters=10000):
     """
@@ -303,6 +365,8 @@ if __name__ == "__main__":
     parser.add_argument("--n_clusters", type=int, default=10000,
                         help="Number of clusters to form in KMeans")
     parser.add_argument("--encode", action="store_true", help="Whether to encode the cluster centers into quantum circuits")
+    parser.add_argument("--sampler_encode", action="store_true",
+                        help="Whether to encode the cluster centers using a sampler-based encoding method (instead of the default encoding method)")
     parser.add_argument("--encode_blocks", type=int, default=1, help="Number of blocks to use in "
                                                                      "quantum encoding of cluster centers")
     parser.add_argument("--encode_alpha", type=float, default=1.0,
@@ -328,13 +392,14 @@ if __name__ == "__main__":
                                       round_decimals=args.round_decimals)
         kmeans_fitted = clusterer.cluster(n_clusters=args.n_clusters, save=True)
 
-    if args.encode:
+    if args.encode or args.sampler_encode:
         print("Performing quantum encoding of cluster centers...")
         # quantum encode the cluster centers
         encoder = ClusterEncoder(k_means_path, num_blocks=args.encode_blocks,
                                  alpha=args.encode_alpha,
                                  data_processed_directory=pp_dir,
-                                 minibatch=args.minibatch)
+                                 minibatch=args.minibatch,
+                                 sample=args.sampler_encode)
         encoder.encode_clusters()
 
     if args.map:
