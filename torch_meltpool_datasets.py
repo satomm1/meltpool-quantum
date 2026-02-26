@@ -280,6 +280,8 @@ class KMeansMeltpoolDataset(Dataset):
         # Load the target latent vectors (ground truth)
         self.target_latent_vectors = torch.load(target_latent_vectors_location, map_location="cpu")
 
+        np.random.seed(42)
+
     def __len__(self):
         """
         Returns the length of the dataset
@@ -487,7 +489,7 @@ if __name__ == "__main__":
         pp_i, target_i, num_shots = next(dataset_iter)
         print(f"Sample {i}:")
         print(f"Input features (encoded cluster center): {pp_i}")
-        print(f"PP shape: {pp_i.shape}")
-        print(f"Target latent vector: {target_i}")
-        print(f"Number of shots used in encoding: {num_shots}")
+        # print(f"PP shape: {pp_i.shape}")
+        # print(f"Target latent vector: {target_i}")
+        # print(f"Number of shots used in encoding: {num_shots}")
         print()

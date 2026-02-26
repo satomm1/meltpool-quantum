@@ -146,32 +146,71 @@ def compute_all_expectation_values(measurement_counts, observables, num_shots):
     Returns:
         the expectation values for each observable as an array of floats: shape (t, num_observables)
     """
-    evs = np.zeros((measurement_counts.shape[0], len(observables)))
-    for t in range(measurement_counts.shape[0]):
-        # Extract x/y/z counts from the measurement results
+    num_times = measurement_counts.shape[0]
+    num_observables = len(observables)
+    evs = np.zeros((num_times, num_observables), dtype=np.float64)
+
+    labels = [observable.paulis[0].to_label() for observable in observables]
+    masks = np.zeros(num_observables, dtype=np.uint64)
+    bases = np.empty(num_observables, dtype=np.int8)
+
+    for i, label in enumerate(labels):
+        mask = 0
+        for qubit_index, pauli in enumerate(label):
+            if pauli != 'I':
+                mask |= (1 << qubit_index)
+        masks[i] = np.uint64(mask)
+
+        if 'X' in label:
+            bases[i] = 0
+        elif 'Y' in label:
+            bases[i] = 1
+        elif 'Z' in label:
+            bases[i] = 2
+        else:
+            raise ValueError("Observable must contain X, Y, or Z Pauli operators.")
+
+    bitstrings = np.arange(measurement_counts.shape[2], dtype=np.uint64)
+
+    def build_eigenvalues(masks_subset):
+        if masks_subset.size == 0:
+            return None
+        masked = bitstrings[:, None] & masks_subset[None, :]
+        if hasattr(np, "bit_count"):
+            parity = np.bit_count(masked) & 1
+        else:
+            bytes_view = masked.view(np.uint8).reshape(masked.shape + (-1,))
+            parity = np.unpackbits(bytes_view, axis=-1).sum(axis=-1) & 1
+        return 1.0 - 2.0 * parity
+
+    idx_x = np.where(bases == 0)[0]
+    idx_y = np.where(bases == 1)[0]
+    idx_z = np.where(bases == 2)[0]
+
+    eigen_x = build_eigenvalues(masks[idx_x])
+    eigen_y = build_eigenvalues(masks[idx_y])
+    eigen_z = build_eigenvalues(masks[idx_z])
+
+    for t in range(num_times):
         x_counts = measurement_counts[t][0]
         y_counts = measurement_counts[t][1]
         z_counts = measurement_counts[t][2]
 
-        # Now randomly sample from the counts to match num_shots (as if we had only performed num_shots
-        # measurements)
-        x_counts_sampled = np.random.multinomial(num_shots, x_counts / np.sum(x_counts))
-        y_counts_sampled = np.random.multinomial(num_shots, y_counts / np.sum(y_counts))
-        z_counts_sampled = np.random.multinomial(num_shots, z_counts / np.sum(z_counts))
+        x_sum = np.sum(x_counts)
+        y_sum = np.sum(y_counts)
+        z_sum = np.sum(z_counts)
 
-        expectation_values = []
-        for _, observable in enumerate(observables):
-            if observable.paulis[0].to_label().find('X') != -1:
-                counts = x_counts_sampled
-            elif observable.paulis[0].to_label().find('Y') != -1:
-                counts = y_counts_sampled
-            elif observable.paulis[0].to_label().find('Z') != -1:
-                counts = z_counts_sampled
-            else:
-                raise ValueError("Observable must contain X, Y, or Z Pauli operators.")
-            expectation_value = compute_expectation_value_np(counts, observable)
-            expectation_values.append(expectation_value)
-        evs[t] = expectation_values
+        x_counts_sampled = np.random.multinomial(num_shots, x_counts / x_sum) if x_sum else np.zeros_like(x_counts)
+        y_counts_sampled = np.random.multinomial(num_shots, y_counts / y_sum) if y_sum else np.zeros_like(y_counts)
+        z_counts_sampled = np.random.multinomial(num_shots, z_counts / z_sum) if z_sum else np.zeros_like(z_counts)
+
+        if idx_x.size:
+            evs[t, idx_x] = eigen_x.T @ x_counts_sampled / max(np.sum(x_counts_sampled), 1)
+        if idx_y.size:
+            evs[t, idx_y] = eigen_y.T @ y_counts_sampled / max(np.sum(y_counts_sampled), 1)
+        if idx_z.size:
+            evs[t, idx_z] = eigen_z.T @ z_counts_sampled / max(np.sum(z_counts_sampled), 1)
+
     return evs
 
 
