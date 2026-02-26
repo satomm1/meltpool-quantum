@@ -253,7 +253,7 @@ def train_network(model, criterion, optimizer, train_loader, val_loader, num_epo
                 # pp is of shape (batch_size, seq_len, num_parameters), shots is of shape (batch_size,)
                 shots = shots.unsqueeze(1).unsqueeze(1).expand(-1, pp.size(1),
                                                                -1)  # Shape: (batch_size, seq_len, 1)
-                pp = torch.cat((pp, shots),
+                pp = torch.cat((pp, 1/np.sqrt(shots)),
                                dim=2)  # New shape: (batch_size, seq_len, num_parameters + 1)
             pp = pp.to(DEVICE)
             target = target.to(DEVICE)
