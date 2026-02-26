@@ -6,7 +6,7 @@ import numpy as np
 
 import pickle
 
-from utils import PP_TO_USE_10, PP_TO_USE_7
+from utils import PP_TO_USE_10, PP_TO_USE_7, compute_all_expectation_values, get_observables
 
 class MeltpoolDataset(Dataset):
     """
@@ -193,7 +193,13 @@ class KMeansMeltpoolDataset(Dataset):
                  target_image: bool = False,
                  layer_img_num_file: str = None,
                  meltpool_dir: str = None,
-                 prev_time_steps: int = 50):
+                 prev_time_steps: int = 50,
+                 sampled: bool = False,
+                 min_shots: int = 1,
+                 max_shots: int = 4096,
+                 num_qubits: int = 11,
+                 num_clusters: int = 50000
+                 ):
         """
         Args:
             encoded_clusters_location: The file path to the encoded cluster centers (input
@@ -209,11 +215,36 @@ class KMeansMeltpoolDataset(Dataset):
             layer_img_num_file: The file path to the layer image number mapping (used to map from
                             sample index to layer image number, only needed if target_image is True)
             meltpool_dir: Directory path for meltpool images
-                prev_time_steps: The number of previous time steps to include in the input features
+            prev_time_steps: The number of previous time steps to include in the input features
                                     for each sample (default is 50)
+            sampled: Whether or not the data format is sampled (Comes from Sampler rather than
+                        an Estimator Qiskit Primitive)
+            min_shots: The minimum number of shots used in the quantum encoding (only needed if
+                        sampled is True)
+            max_shots: The maximum number of shots used in the quantum encoding (only needed if
+                        sampled is True)
+            num_qubits: The number of qubits used in the quantum encoding (only needed if
+                        sampled is True)
+            num_clusters: The number of clusters used in the KMeans clustering (only needed if
+                        sampled is True)
         """
+        self.sampled = sampled
+        self.min_shots = min_shots
+        self.max_shots = max_shots
+        self.num_qubits = num_qubits
+        self.num_clusters = num_clusters
+
         # Load the encoded clusters using numpy
-        self.encoded_clusters = np.load(encoded_clusters_location)
+        if self.sampled:
+            memmap_shape = (self.num_clusters, 3, 2 ** self.num_qubits)
+            self.encoded_clusters = np.memmap(encoded_clusters_location,
+                                              dtype=np.uint16,
+                                              mode='r',
+                                              shape=memmap_shape)
+            self.observables = get_observables(self.num_qubits)
+        else:
+            self.encoded_clusters = np.load(encoded_clusters_location)
+            self.observables = None
 
         if prev_time_steps > 50 or prev_time_steps <= 0:
             raise ValueError("prev_time_steps must be between 1 and 50")
@@ -267,17 +298,45 @@ class KMeansMeltpoolDataset(Dataset):
         Args:
             idx: The index of the sample to retrieve
         """
+        if self.sampled:
+            return self._get_item_sampled(idx)
+        else:
+            return self._get_item_estimator(idx)
+
+    def _get_item_sampled(self, idx):
+        """
+        Get input features and target for given index using sampled data
+        """
+        cluster_indices = self.cluster_map[50 * (idx + 1) - self.prev_time_steps:50 * (idx + 1)]
+
+        # extract counts: shape (self.prev_time_steps, 3, 2^num_qubits)
+        counts = self.encoded_clusters[cluster_indices]
+        num_shots = np.random.randint(self.min_shots,
+                                      self.max_shots + 1)  # Randomly sample number of shots between min and max
+
+        # Compute expectation values from counts and num_shots to get pp
+        pp = compute_all_expectation_values(counts, self.observables, num_shots)
+        pp = torch.tensor(pp, dtype=torch.float32)  # Convert to torch tensors
+        target = self._get_target(idx)
+        return pp, target, num_shots
+
+    def _get_item_estimator(self, idx):
+        """
+        Get input features and target for given index using estimator data
+        """
         # Get the cluster indices corresponding to the given sample index from the cluster_map
         cluster_indices = self.cluster_map[50 * (idx + 1) - self.prev_time_steps:50 * (idx + 1)]
-        pp = self.encoded_clusters[cluster_indices]  # Get the encoded cluster center for the cluster index
-
-        if self.target_image:
-            target = self._get_image_from_idx(idx)
-        else:
-            target = self.target_latent_vectors[idx]  # Get the target latent vector
-
+        pp = self.encoded_clusters[
+            cluster_indices]  # Get the encoded cluster center for the cluster index
         pp = torch.tensor(pp, dtype=torch.float32)  # Convert to torch tensors
+        target = self._get_target(idx)
         return pp, target
+
+    def _get_target(self, idx):
+        if self.target_image:
+            return self._get_image_from_idx(idx)
+        else:
+            return self.target_latent_vectors[idx]
 
     def _get_image_from_idx(self, idx: int):
         # Get the layer number and image number
@@ -413,18 +472,22 @@ if __name__ == "__main__":
 
     # Test the k-manes dataset
     dataset = KMeansMeltpoolDataset(
-        encoded_clusters_location="process_parameters/encoded_clusters_iso10.npy",
+        encoded_clusters_location="process_parameters/kmeans/encoded_50000clusters_mb_iso10_1blocks_sampled.mmap",
         target_latent_vectors_location="process_parameters/test_latent_vectors.pt",
         index_location="process_parameters/test_data_index_map.pkl",
-        cluster_map_location="process_parameters/test_cluster_mapping.txt"
+        cluster_map_location="process_parameters/kmeans/test_50000cluster_mapping.npy",
+        sampled=True,
+        min_shots=1024,
+        max_shots=2048
     )
 
     dataset_iter = iter(dataset)
 
     for i in range(5):
-        pp_i, target_i = next(dataset_iter)
+        pp_i, target_i, num_shots = next(dataset_iter)
         print(f"Sample {i}:")
         print(f"Input features (encoded cluster center): {pp_i}")
         print(f"PP shape: {pp_i.shape}")
         print(f"Target latent vector: {target_i}")
+        print(f"Number of shots used in encoding: {num_shots}")
         print()

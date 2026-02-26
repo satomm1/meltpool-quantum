@@ -1,6 +1,8 @@
 import torch
 import torch.nn as nn
 
+from qiskit.quantum_info import SparsePauliOp
+
 import numpy as np
 
 PP_TO_USE_10 = ['P', 'dX', 'dY', 'VX', 'VY', 'V', 'AX', 'AY', 'A', 'ED']  # Process parameters to use
@@ -93,3 +95,76 @@ def compute_expectation_value(counts, observable):
         expectation_value += eigenvalue * (count / total_shots)
 
     return expectation_value
+
+
+def compute_expectation_value_np(counts, observable):
+    total_shots = np.sum(counts)
+    expectation_value = 0.0
+    for bitstring, count in enumerate(counts):
+        eigenvalue = 1
+        for qubit_index, pauli in enumerate(observable.paulis[0].to_label()):
+            if pauli != 'I':
+                if (bitstring >> qubit_index) & 1:  # Check if the bit at qubit_index is 1
+                    eigenvalue *= -1
+        expectation_value += eigenvalue * (count / total_shots)
+    return expectation_value
+
+
+def compute_all_expectation_values(measurement_counts, observables, num_shots):
+    """
+    Compute the expectation values for a list of observables.
+
+    Args:
+        counts: Measurement results as (t, 3, 2^num_qubits) array of counts for x/y/z measurements
+        observables: List of SparsePauliOp representing the observables
+        num_shots: Total number of shots taken for the measurement
+    Returns:
+        the expectation values for each observable as an array of floats: shape (t, num_observables)
+    """
+    evs = np.zeros((measurement_counts.shape[0], len(observables)))
+    for t in range(measurement_counts.shape[0]):
+        # Extract x/y/z counts from the measurement results
+        x_counts = measurement_counts[t][0]
+        y_counts = measurement_counts[t][1]
+        z_counts = measurement_counts[t][2]
+
+        # Now randomly sample from the counts to match num_shots (as if we had only performed num_shots
+        # measurements)
+        x_counts_sampled = np.random.multinomial(num_shots, x_counts / np.sum(x_counts))
+        y_counts_sampled = np.random.multinomial(num_shots, y_counts / np.sum(y_counts))
+        z_counts_sampled = np.random.multinomial(num_shots, z_counts / np.sum(z_counts))
+
+        expectation_values = []
+        for _, observable in enumerate(observables):
+            if observable.paulis[0].to_label().find('X') != -1:
+                counts = x_counts_sampled
+            elif observable.paulis[0].to_label().find('Y') != -1:
+                counts = y_counts_sampled
+            elif observable.paulis[0].to_label().find('Z') != -1:
+                counts = z_counts_sampled
+            else:
+                raise ValueError("Observable must contain X, Y, or Z Pauli operators.")
+            expectation_value = compute_expectation_value_np(counts, observable)
+            expectation_values.append(expectation_value)
+        evs[t] = expectation_values
+    return evs
+
+
+def get_observables(num_qubits: int):
+    """
+    Generates the list of observables (Pauli Operators) for each qubit. Order of observables is
+    X1, Y1, Z1, X2, Y2, Z2, ..., Xn, Yn, Zn for n qubits.
+    Returns:
+        observables: A list of SparsePauliOp objects representing the Pauli X, Y, Z operators
+                    for each qubit.
+    """
+    observables = []
+
+    for qubit in range(num_qubits):
+        # Compute the local Pauli X/Y/Z for each qubit
+        obs_x = SparsePauliOp.from_sparse_list([("X", [qubit], 1)], num_qubits=num_qubits)
+        obs_y = SparsePauliOp.from_sparse_list([("Y", [qubit], 1)], num_qubits=num_qubits)
+        obs_z = SparsePauliOp.from_sparse_list([("Z", [qubit], 1)], num_qubits=num_qubits)
+        observables.extend([obs_x, obs_y, obs_z])
+
+    return observables
