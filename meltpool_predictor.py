@@ -245,7 +245,13 @@ def train_network(model, criterion, optimizer, train_loader, val_loader, num_epo
             autoencoder.train()
         train_loss = 0.0
         for batch in tqdm.tqdm(train_loader, desc=f"Train Epoch {epoch+1}/{num_epochs}"):
-            pp, target = batch
+            if not uncertainty:
+                pp, target = batch
+            else:
+                pp, target, shots = batch
+                # Append shots as an additional feature to the input
+                shots = shots.unsqueeze(-1)  # Add feature dimension
+                pp = torch.cat((pp, shots), dim=-1)  # Concatenate along the feature dimension
             pp = pp.to(DEVICE)
             target = target.to(DEVICE)
             optimizer.zero_grad()
@@ -398,7 +404,9 @@ def get_datasets(dataset_type, nn_type, kmeans=False, num_clusters=10000, num_bl
                     encoded_clusters_location=f"process_parameters/kmeans/encoded"
                                               f"_{num_clusters}clusters"
                                               f"{'_mb' if minibatch else ''}_iso10_"
-                                              f"{num_blocks}blocks.npy",
+                                              f"{num_blocks}blocks"
+                                              f"{'_sampled' if uncertainty else ''}."
+                                              f"{'mmap' if uncertainty else 'npy'}",
                     target_latent_vectors_location="process_parameters/train_latent_vectors.pt",
                     index_location="process_parameters/train_data_index_map.pkl",
                     cluster_map_location=f"process_parameters/kmeans/train_"
@@ -406,13 +414,18 @@ def get_datasets(dataset_type, nn_type, kmeans=False, num_clusters=10000, num_bl
                     target_image=fine_tune,
                     layer_img_num_file="./process_parameters/train_layer_img_map_subsetiso10.pkl",
                     meltpool_dir="../processed_images",
-                    prev_time_steps=prev_t
+                    prev_time_steps=prev_t,
+                    sampled=uncertainty,
+                    min_shots=1024,
+                    max_shots=4096
                 )
                 val_dataset = KMeansMeltpoolDataset(
                     encoded_clusters_location=f"process_parameters/kmeans/encoded"
                                               f"_{num_clusters}clusters"
                                               f"{'_mb' if minibatch else ''}_iso10_"
-                                              f"{num_blocks}blocks.npy",
+                                              f"{num_blocks}blocks"
+                                              f"{'_sampled' if uncertainty else ''}."
+                                              f"{'mmap' if uncertainty else 'npy'}",
                     target_latent_vectors_location="process_parameters/val_latent_vectors.pt",
                     index_location="process_parameters/val_data_index_map.pkl",
                     cluster_map_location=f"process_parameters/kmeans/val_"
@@ -420,13 +433,18 @@ def get_datasets(dataset_type, nn_type, kmeans=False, num_clusters=10000, num_bl
                     target_image=fine_tune,
                     layer_img_num_file="./process_parameters/val_layer_img_map_subsetiso10.pkl",
                     meltpool_dir="../processed_images",
-                    prev_time_steps=prev_t
+                    prev_time_steps=prev_t,
+                    sampled=uncertainty,
+                    min_shots=1024,
+                    max_shots=4096
                 )
                 test_dataset = KMeansMeltpoolDataset(
                     encoded_clusters_location=f"process_parameters/kmeans/encoded"
                                               f"_{num_clusters}clusters"
                                               f"{'_mb' if args.minibatch else ''}_iso10_"
-                                              f"{num_blocks}blocks.npy",
+                                              f"{num_blocks}blocks"
+                                              f"{'_sampled' if uncertainty else ''}."
+                                              f"{'mmap' if uncertainty else 'npy'}",
                     target_latent_vectors_location="process_parameters/test_latent_vectors.pt",
                     index_location="process_parameters/test_data_index_map.pkl",
                     cluster_map_location=f"process_parameters/kmeans/test_"
@@ -434,7 +452,10 @@ def get_datasets(dataset_type, nn_type, kmeans=False, num_clusters=10000, num_bl
                     target_image=fine_tune,
                     layer_img_num_file="./process_parameters/test_layer_img_map_subsetiso10.pkl",
                     meltpool_dir="../processed_images",
-                    prev_time_steps=prev_t
+                    prev_time_steps=prev_t,
+                    sampled=uncertainty,
+                    min_shots=1024,
+                    max_shots=4096
                 )
             else:
                 train_dataset = MeltpoolDatasetClass(
