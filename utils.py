@@ -98,16 +98,41 @@ def compute_expectation_value(counts, observable):
 
 
 def compute_expectation_value_np(counts, observable):
+    """
+    Compute the expectation value of a given observable from measurement counts.
+
+    Args:
+        counts: Measurement results as a numpy array where index corresponds to bitstring and value is count
+        observable: A SparsePauliOp representing the observable
+
+    Returns:
+        float: Expectation value of the observable (-1 to 1)
+    """
+    counts = np.asarray(counts, dtype=np.float64)
     total_shots = np.sum(counts)
-    expectation_value = 0.0
-    for bitstring, count in enumerate(counts):
-        eigenvalue = 1
-        for qubit_index, pauli in enumerate(observable.paulis[0].to_label()):
-            if pauli != 'I':
-                if (bitstring >> qubit_index) & 1:  # Check if the bit at qubit_index is 1
-                    eigenvalue *= -1
-        expectation_value += eigenvalue * (count / total_shots)
-    return expectation_value
+    if total_shots == 0:
+        return 0.0
+
+    label = observable.paulis[0].to_label()
+    mask = 0
+    for qubit_index, pauli in enumerate(label):
+        if pauli != 'I':
+            mask |= (1 << qubit_index)
+
+    if mask == 0:
+        return 1.0
+
+    bitstrings = np.arange(counts.size, dtype=np.uint64)
+    masked = bitstrings & np.uint64(mask)
+
+    if hasattr(np, "bit_count"):
+        parity = np.bit_count(masked) & 1
+    else:
+        bytes_view = masked.view(np.uint8).reshape(masked.size, -1)
+        parity = np.unpackbits(bytes_view, axis=1).sum(axis=1) & 1
+
+    eigenvalues = 1.0 - 2.0 * parity
+    return float(np.dot(eigenvalues, counts) / total_shots)
 
 
 def compute_all_expectation_values(measurement_counts, observables, num_shots):
