@@ -228,12 +228,6 @@ def _build_arg_parser():
     parser.add_argument("--num-clusters", type=int, default=50000)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--progress-every", type=int, default=1000)
-    parser.add_argument(
-        "--append-inverse-sqrt-num-shots",
-        action=argparse.BooleanOptionalAction,
-        default=True,
-        help="If true, append 1/sqrt(num_shots) as an extra feature channel.",
-    )
     return parser
 
 
@@ -252,7 +246,7 @@ if __name__ == "__main__":
         max_shots=args.max_shots,
         num_qubits=args.num_qubits,
         num_clusters=args.num_clusters,
-        append_inverse_sqrt_num_shots=args.append_inverse_sqrt_num_shots,
+        append_inverse_sqrt_num_shots=True,
         seed=args.seed,
         progress_every=args.progress_every,
         output_dir=args.output_dir,
