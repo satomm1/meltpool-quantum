@@ -250,8 +250,11 @@ def train_network(model, criterion, optimizer, train_loader, val_loader, num_epo
             else:
                 pp, target, shots = batch
                 # Append shots as an additional feature to the input
-                shots = shots.unsqueeze(-1)  # Add feature dimension
-                pp = torch.cat((pp, shots), dim=-1)  # Concatenate along the feature dimension
+                # pp is of shape (batch_size, seq_len, num_parameters), shots is of shape (batch_size,)
+                shots = shots.unsqueeze(1).unsqueeze(1).expand(-1, pp.size(1),
+                                                               -1)  # Shape: (batch_size, seq_len, 1)
+                pp = torch.cat((pp, shots),
+                               dim=2)  # New shape: (batch_size, seq_len, num_parameters + 1)
             pp = pp.to(DEVICE)
             target = target.to(DEVICE)
             optimizer.zero_grad()
