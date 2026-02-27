@@ -179,7 +179,6 @@ class MeltpoolDataset(Dataset):
         image = self.image_transform(image)
         return image
 
-
 class KMeansMeltpoolDataset(Dataset):
     """
     A Pytorch Dataset class for providing quantum encoded process parameter data. The process
@@ -414,7 +413,7 @@ class KMeansPrecomputedDataset(Dataset):
         original_sample_idx = int(self.expanded_index[idx])
         target = self.target_latent_vectors[original_sample_idx]
 
-        pp = torch.from_numpy(pp.astype(np.float32, copy=False))
+        pp = torch.tensor(pp, dtype=torch.float32)  # Convert to torch tensor
         return pp, target
 
 
@@ -555,11 +554,32 @@ if __name__ == "__main__":
     #     print(f"Batch time: {new_t - prev_t:.4f} seconds")
     #     prev_t = new_t
 
+    # dataset_iter = iter(dataset)
+    #
+    # for i in range(5):
+    #     pp_i, target_i, num_shots = next(dataset_iter)
+    #     print(f"Sample {i}:")
+    #     print(f"Input features (encoded cluster center): {pp_i}")
+    #     # print(f"PP shape: {pp_i.shape}")
+    #     # print(f"Target latent vector: {target_i}")
+    #     # print(f"Number of shots used in encoding: {num_shots}")
+    #     print()
 
-    dataset_iter = iter(dataset)
+    test_precomputed_dataset = KMeansPrecomputedDataset(
+        metadata_location="./process_parameters/sampled_data"
+                          "/test_precomputed_sampled_50000clusters_5shots_1024-4096_metadata.json",
+        target_latent_vectors_location="./process_parameters/test_latent_vectors.pt",
+        expanded_index_location="./process_parameters/sampled_data"
+                                "/test_precomputed_sampled_50000clusters_5shots_1024-4096_expanded_index.mmap",
+        data_location="./process_parameters/sampled_data"
+                      "/test_precomputed_sampled_50000clusters_5shots_1024-4096_data.mmap"
+    )
+    print(f"Dataset size: {len(test_precomputed_dataset)}")
+
+    dataset_iter = iter(test_precomputed_dataset)
 
     for i in range(5):
-        pp_i, target_i, num_shots = next(dataset_iter)
+        pp_i, target_i = next(dataset_iter)
         print(f"Sample {i}:")
         print(f"Input features (encoded cluster center): {pp_i}")
         # print(f"PP shape: {pp_i.shape}")
