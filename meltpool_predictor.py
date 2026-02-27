@@ -474,7 +474,8 @@ def get_datasets(dataset_type, nn_type, kmeans=False, num_clusters=10000, num_bl
                     max_shots=4096
                 )
             elif precomputed:
-                train_precomputed_dataset = KMeansPrecomputedDataset(
+                print("Using precomputed dataset from sampled shots for LSTM with quantum inputs.")
+                train_dataset = KMeansPrecomputedDataset(
                     metadata_location="/mnt/data/meltpool/sampled_data"
                                       "/train_precomputed_sampled_50000clusters_5shots_1024-4096_metadata.json",
                     target_latent_vectors_location="./process_parameters/train_latent_vectors.pt",
@@ -484,7 +485,7 @@ def get_datasets(dataset_type, nn_type, kmeans=False, num_clusters=10000, num_bl
                                   "/train_precomputed_sampled_50000clusters_5shots_1024-4096_data"
                                   ".mmap"
                 )
-                val_precomputed_dataset = KMeansPrecomputedDataset(
+                val_dataset = KMeansPrecomputedDataset(
                     metadata_location="/mnt/data/meltpool/sampled_data"
                                       "/val_precomputed_sampled_50000clusters_5shots_1024-4096_metadata.json",
                     target_latent_vectors_location="./process_parameters/val_latent_vectors.pt",
@@ -494,7 +495,7 @@ def get_datasets(dataset_type, nn_type, kmeans=False, num_clusters=10000, num_bl
                                   "/val_precomputed_sampled_50000clusters_5shots_1024-4096_data"
                                   ".mmap"
                 )
-                test_precomputed_dataset = KMeansPrecomputedDataset(
+                test_dataset = KMeansPrecomputedDataset(
                     metadata_location="/mnt/data/meltpool/sampled_data"
                                       "/test_precomputed_sampled_50000clusters_5shots_1024-4096_metadata.json",
                     target_latent_vectors_location="./process_parameters/test_latent_vectors.pt",
