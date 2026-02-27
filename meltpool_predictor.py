@@ -738,12 +738,16 @@ if __name__ == "__main__":
     if args.precomputed:
         name += "_precomputed_sampled"
         n_parameters += 1  # Account for shots feature in precomputed datasets
+        network_output_size = latent_dim * 2  # Output both mean and variance for uncertainty estimation
     elif uncertainty:
         name += "_sampled"
         n_parameters += 1  # Account for shots feature when not using precomputed datasets
+        network_output_size = latent_dim * 2  # Output both mean and variance for uncertainty estimation
+    else:
+        network_output_size = latent_dim
 
     # Initialize model, loss function, and optimizer
-    model, autoencoder = get_model(nn_type, n_parameters, latent_dim, hidden_size,
+    model, autoencoder = get_model(nn_type, n_parameters, network_output_size, hidden_size,
                                    num_layers, dropout_prob, uncertainty,
                                    fine_tune=fine_tune_network,
                                    model_name=name)
