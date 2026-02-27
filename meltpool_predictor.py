@@ -268,8 +268,8 @@ def train_network(model, criterion, optimizer, train_loader, val_loader, num_epo
             if fine_tune:
                 outputs = autoencoder.decode(outputs)
             if uncertainty or precomputed_data:
-                mean = outputs[:, :model.latent_dim]
-                log_var = outputs[:, model.latent_dim:]
+                mean = outputs[:, :int(model.latent_dim / 2)]
+                log_var = outputs[:, int(model.latent_dim / 2):]
                 var = torch.exp(log_var)
                 loss = criterion(mean, target, var)
             else:
@@ -301,8 +301,8 @@ def train_network(model, criterion, optimizer, train_loader, val_loader, num_epo
                 if fine_tune:
                     outputs = autoencoder.decode(outputs)
                 if uncertainty or precomputed_data:
-                    mean = outputs[:, :model.latent_dim]
-                    log_var = outputs[:, model.latent_dim:]
+                    mean = outputs[:, :int(model.latent_dim / 2)]
+                    log_var = outputs[:, int(model.latent_dim / 2):]
                     var = torch.exp(log_var)
                     loss = criterion(mean, target, var)
                 else:
@@ -365,8 +365,8 @@ def test_network(model, criterion, test_loader, uncertainty=False,
             if fine_tune:
                 outputs = autoencoder.decode(outputs)
             if uncertainty or precomputed_data:
-                mean = outputs[:, :model.latent_dim]
-                log_var = outputs[:, model.latent_dim:]
+                mean = outputs[:, :int(model.latent_dim / 2)]
+                log_var = outputs[:, int(model.latent_dim / 2):]
                 var = torch.exp(log_var)
                 loss = criterion(mean, target, var)
             else:
