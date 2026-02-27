@@ -192,7 +192,8 @@ def compute_all_expectation_values(measurement_counts, observables, num_shots):
     Compute the expectation values for a list of observables.
 
     Args:
-        counts: Measurement results as (t, 3, 2^num_qubits) array of counts for x/y/z measurements
+        measurement_counts: Measurement results as (t, 3, 2^num_qubits) array of counts for x/y/z
+                            measurements
         observables: List of SparsePauliOp representing the observables
         num_shots: Total number of shots taken for the measurement
     Returns:

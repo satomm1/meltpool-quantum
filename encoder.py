@@ -2,7 +2,7 @@ from qiskit.circuit import QuantumCircuit, Parameter, ParameterVector
 from qiskit_aer.primitives import EstimatorV2 as SimEstimator, SamplerV2 as SimSampler
 from qiskit.quantum_info import SparsePauliOp
 from qiskit_ibm_runtime import QiskitRuntimeService, SamplerV2 as Sampler, EstimatorV2 as Estimator
-from qiskit_ibm_runtime.options import TwirlingOptions, SamplerOptions, EstimatorOptions
+from qiskit_ibm_runtime.options import TwirlingOptions, SamplerOptions
 from qiskit.transpiler import generate_preset_pass_manager
 from qiskit_ibm_runtime.fake_provider import FakeTorino
 
@@ -11,7 +11,6 @@ import numpy as np
 import os
 import pickle
 import json
-import time
 
 from utils import compute_expectation_value
 
@@ -36,7 +35,7 @@ class Encoder:
         raise NotImplementedError("The create_circuit method must be implemented by the specific "
                                   "encoding techniques.")
 
-    def run_circuit(self, parameters):
+    def run_circuit(self, params_to_encode):
         """
         Encode the classical data into quantum states. This method should be implemented by
         the specific encoding techniques.
@@ -50,7 +49,7 @@ class Encoder:
         """
         return self.circuit
 
-    def bind_parameters(self, parameters):
+    def bind_parameters(self, params_to_bind):
         """
         Bind the parameters of the circuit to the given values. This method should be called
         before encoding the data, and the parameters should be set to the values corresponding
@@ -237,26 +236,32 @@ class ProcessParameterEncoder(Encoder):
 
         return observables
 
-    def bind_parameters(self, parameters):
+    def bind_parameters(self, params_to_bind):
         """
         Bind the parameters of the circuit to the given values. The parameters should be a list of
         values that will be used to set the parameters of the gates. The alpha parameter should
         also be included in the list of parameters, and it should be the first value in the list.
         """
-        if len(parameters) != len(self.rotation_params):
+        if len(params_to_bind) != len(self.rotation_params):
             raise ValueError("Parameters length must be equal to the number of rotation parameters")
-        param_dict = {self.rotation_params[i]: parameters[i] for i in
+        param_dict = {self.rotation_params[i]: params_to_bind[i] for i in
                       range(len(self.rotation_params))}
         param_dict[
             self.alpha_param] = self.alpha  # Set to the value specified in the constructor
         self.bc = self.circuit.assign_parameters(param_dict)
 
     @staticmethod
-    def _reformat_parameters(parameters):
-        if not isinstance(parameters[0], list):
+    def _reformat_parameters(unformatted_parameters):
+
+        if isinstance(unformatted_parameters, np.ndarray) and unformatted_parameters.ndim == 2:
+            # If parameters is a 2D numpy array, convert it to a list of lists
+            formatted_parameters = unformatted_parameters.tolist()
+        elif not isinstance(unformatted_parameters[0], list):
             # If a single set of parameters is passed, convert it to a list of lists
-            parameters = [parameters]
-        return parameters
+            formatted_parameters = [unformatted_parameters]
+        else:
+            formatted_parameters = unformatted_parameters
+        return formatted_parameters
 
     def _verify_param_length(self, param_set):
         if len(param_set) != len(self.rotation_params):
@@ -264,7 +269,7 @@ class ProcessParameterEncoder(Encoder):
                 f"Each set of parameters must have the same length as the number of rotation "
                 f"parameters in the circuit ({len(self.rotation_params)}).")
 
-    def run_circuit(self, parameters):
+    def run_circuit(self, params_to_encode):
         return NotImplementedError(
             "The run_circuit method should be implemented in a separate class that "
             "inherits from this encoder and includes the functionality for running the "
@@ -302,7 +307,7 @@ class SimulatorProcessParameterEncoder(ProcessParameterEncoder):
             "backend_options": backend_options
         })
 
-    def run_circuit(self, parameters):
+    def run_circuit(self, params_to_encode):
         """
         Run the circuit using the Estimator and for the given parameters, computes the expectation
         values of the observables. The parameters should be a list of values that will be used to
@@ -313,7 +318,7 @@ class SimulatorProcessParameterEncoder(ProcessParameterEncoder):
         Returns the quantum encoded state (expectation values of the observables) for each set of
         parameters in the list.
         Args:
-            parameters: A list of lists, where each inner list contains the parameter values for a
+            params_to_encode: A list of lists, where each inner list contains the parameter values for a
             single data point to be encoded and run through the circuit. The length of each inner
             list should be equal to the number of rotation parameters in the circuit.
 
@@ -321,10 +326,10 @@ class SimulatorProcessParameterEncoder(ProcessParameterEncoder):
             results: A list of lists, where each inner list contains the expectation values of
                      the observables for the corresponding set of parameters in the input list.
         """
-        parameters = self._reformat_parameters(parameters)
+        params_to_encode = self._reformat_parameters(params_to_encode)
 
         results = []
-        for param_set in parameters:
+        for param_set in params_to_encode:
             # First ensure the parameters are the correct length
             self._verify_param_length(param_set)
 
@@ -385,7 +390,7 @@ class NoisySimulatorProcessParameterEncoder(ProcessParameterEncoder):
         # estimator_options = EstimatorOptions()
         self.estimator = Estimator(mode=self.backend)
 
-    def run_circuit(self, parameters):
+    def run_circuit(self, params_to_encode):
         """
         Run the circuit using the Estimator and for the given parameters, computes the expectation
         values of the observables. The parameters should be a list of values that will be used to
@@ -396,7 +401,7 @@ class NoisySimulatorProcessParameterEncoder(ProcessParameterEncoder):
         Returns the quantum encoded state (expectation values of the observables) for each set of
         parameters in the list.
         Args:
-            parameters: A list of lists, where each inner list contains the parameter values for a
+            params_to_encode: A list of lists, where each inner list contains the parameter values for a
             single data point to be encoded and run through the circuit. The length of each inner
             list should be equal to the number of rotation parameters in the circuit.
 
@@ -404,10 +409,10 @@ class NoisySimulatorProcessParameterEncoder(ProcessParameterEncoder):
             results: A list of lists, where each inner list contains the expectation values of
                      the observables for the corresponding set of parameters in the input list.
         """
-        parameters = self._reformat_parameters(parameters)
+        params_to_encode = self._reformat_parameters(params_to_encode)
 
         results = []
-        for param_set in parameters:
+        for param_set in params_to_encode:
             # First ensure the parameters are the correct length
             self._verify_param_length(param_set)
 
@@ -570,7 +575,7 @@ class SimulatorSamplerProcessParameterEncoder(SamplerProcessParameterEncoder):
                                       "backend_options": backend_options
                                   })
 
-    def run_circuit(self, parameters, shots=None):
+    def run_circuit(self, params_to_encode, shots=None):
         """
         Run the circuit using the Sampler and for the given parameters, computes the counts of the
         possible measurement outcomes. The parameters should be a list of values that will be
@@ -587,7 +592,7 @@ class SimulatorSamplerProcessParameterEncoder(SamplerProcessParameterEncoder):
             Z Basis: No additional gates needed before measurement
 
         Args:
-            parameters: A list of lists, where each inner list contains the parameter values for a
+            params_to_encode: A list of lists, where each inner list contains the parameter values for a
             single data point to be encoded and run through the circuit. The length of each inner
             list should be equal to the number of rotation parameters in the circuit.
             shots: The number of shots to use when running the circuit on the simulator. Can
@@ -599,11 +604,10 @@ class SimulatorSamplerProcessParameterEncoder(SamplerProcessParameterEncoder):
                         observable (X, Y, Z) for each qubit. These counts can then be used to
                         compute the expectation values of the observables.
         """
-        parameters = self._reformat_parameters(parameters)
+        params_to_encode = self._reformat_parameters(params_to_encode)
 
         pub_list = []
-        t1 = time.time()
-        for param_set in parameters:
+        for param_set in params_to_encode:
             # First ensure the parameters are the correct length
             self._verify_param_length(param_set)
 
@@ -625,9 +629,6 @@ class SimulatorSamplerProcessParameterEncoder(SamplerProcessParameterEncoder):
             # Use the default number of shots specified in the Sampler options
             job = self.sampler.run(pub_list)
         job_result = job.result()
-        t2 = time.time()
-        # print("Total time:", t2 - t1)
-        # print("Execution time:", job_result[0].metadata['simulator_metadata']['time_taken_execute'])
 
         # Now separate the results for each x/y/z observable and for each set of parameters
         results = self._process_results(job_result)
@@ -703,7 +704,7 @@ class NoisySimulatorSamplerProcessParameterEncoder(SamplerProcessParameterEncode
                                       "backend_options": backend_options
                                   })
 
-    def run_circuit(self, parameters, shots=None):
+    def run_circuit(self, params_to_encode, shots=None):
         """
         Run the circuit using the Sampler and for the given parameters, computes the counts of the
         possible measurement outcomes. The parameters should be a list of values that will be
@@ -720,7 +721,7 @@ class NoisySimulatorSamplerProcessParameterEncoder(SamplerProcessParameterEncode
             Z Basis: No additional gates needed before measurement
 
         Args:
-            parameters: A list of lists, where each inner list contains the parameter values for a
+            params_to_encode: A list of lists, where each inner list contains the parameter values for a
             single data point to be encoded and run through the circuit. The length of each inner
             list should be equal to the number of rotation parameters in the circuit.
             shots: The number of shots to use when running the circuit on the simulator. Can
@@ -732,10 +733,10 @@ class NoisySimulatorSamplerProcessParameterEncoder(SamplerProcessParameterEncode
                         observable (X, Y, Z) for each qubit. These counts can then be used to
                         compute the expectation values of the observables.
         """
-        parameters = self._reformat_parameters(parameters)
+        params_to_encode = self._reformat_parameters(params_to_encode)
 
         pub_list = []
-        for param_set in parameters:
+        for param_set in params_to_encode:
             # First ensure the parameters are the correct length
             self._verify_param_length(param_set)
 
@@ -888,7 +889,7 @@ class QuantumComputerProcessParameterEncoder(SamplerProcessParameterEncoder):
         sampler_options = SamplerOptions(default_shots=num_shots, twirling=twirling_options)
         self.sampler = Sampler(mode=self.backend, options=sampler_options)
 
-    def run_circuit(self, parameters, shots=None):
+    def run_circuit(self, params_to_encode, shots=None):
         """
         Run the circuit using the Sampler and for the given parameters, computes the expectation
         values of the observables. The parameters should be a list of values that will be used to
@@ -909,22 +910,22 @@ class QuantumComputerProcessParameterEncoder(SamplerProcessParameterEncoder):
             Y Basis: Apply a Sdg gate followed by a Hadamard gate before measurement
             Z Basis: No additional gates needed before measurement
         Args:
-            parameters: A list of lists, where each inner list contains the parameter values for a
+            params_to_encode: A list of lists, where each inner list contains the parameter values for a
                         single data point to be encoded and run through the circuit. The length of
                         each inner list should be equal to the number of rotation parameters in the
                         circuit.
             shots: The number of shots to use when running the circuit on the real device. Can
                         override the default number of shots specified in the Sampler options.
         Returns:
-            results: A list of lists, where each inner list contains the counts for each measurement
+            results: A list of dicts, where each inner dict contains the counts for each measurement
                         outcome. For each set of process parameters, receive the counts for each
                         observable (X, Y, Z) for each qubit. These counts can then be used to
                         compute the expectation values of the observables.
         """
-        parameters = self._reformat_parameters(parameters)
+        params_to_encode = self._reformat_parameters(params_to_encode)
 
         pub_list = []
-        for param_set in parameters:
+        for param_set in params_to_encode:
             # First ensure the parameters are the correct length
             self._verify_param_length(param_set)
 
@@ -944,7 +945,8 @@ class QuantumComputerProcessParameterEncoder(SamplerProcessParameterEncoder):
             pub_list.append(z_isa_circuit)
 
         # Add a user input validation step to ensure that we should actually use some QPU resources
-        user_input = input(f"You are about to run {len(parameters)} sets of parameters on the real "
+        user_input = input(
+            f"You are about to run {len(params_to_encode)} sets of parameters on the real "
                            f"quantum device, which will consume QPU resources. You are going to use "
                            f"the\r\n\r\n-----{self.backend.name}-----\r\n\r\nbackend. Do you want "
                            f"to proceed? (y/n): ")
@@ -964,26 +966,23 @@ class QuantumComputerProcessParameterEncoder(SamplerProcessParameterEncoder):
         job_result = job.result()
 
         # Now separate the results for each x/y/z observable and for each set of parameters
-        results = self._process_results(job_result)
+        encoding_results = self._process_results(job_result)
 
-        if not self.fake:
+        if True:  # not self.fake:
             # Don't save if using fake backend
-            self._save_results(results, parameters,
+            self._save_results(encoding_results, params_to_encode,
                                job.job_id())  # Save the results to a file for future reference
+        return encoding_results
 
-        # Get expectation values from the counts results
-        exp_val = self._compute_expectation_values(results)
-        return exp_val
-
-    def _save_results(self, results, parameters, job_id):
+    def _save_results(self, results_to_save, params_to_save, job_id):
         """
         Save results to a file for future reference. This includes the raw counts for each
         observable for each set of parameters, which can be used to compute the expectation
         values and analyze the noise characteristics of the quantum device
         Args:
-            results: The results to be saved, which should include the raw counts for each
+            results_to_save: The results to be saved, which should include the raw counts for each
                         observable for each set of parameters.
-            parameters: The corresponding parameters for each set of results, which can be used to
+            params_to_save: The corresponding parameters for each set of results, which can be used to
                             analyze the relationship between the process parameters and the noise
                             characteristics of the quantum device.
             job_id: The ID of the job that was run on the quantum device, which can be used for
@@ -994,54 +993,60 @@ class QuantumComputerProcessParameterEncoder(SamplerProcessParameterEncoder):
         if not os.path.exists(self.save_dir):
             os.makedirs(self.save_dir)
 
-        save_file = f"results_job_{job_id}.json"
+        save_file = f"{job_id}.json"
         save_path = os.path.join(self.save_dir, save_file)
 
         # Save the results and parameters in a JSON file
         with open(save_path, 'w') as f:
             json.dump({
-                'parameters': parameters,
-                'results': results
+                'parameters': params_to_save,
+                'results': results_to_save
             }, f, indent=4)
 
 
 if __name__ == "__main__":
     # Example usage of the SimulatorProcessParameterEncoder
-    num_qubits = 11
-    num_pps = 10
-    encoder = SimulatorProcessParameterEncoder(num_qubits=num_qubits, num_pps=num_pps, num_blocks=1,
+    num_qubits_in_circuit = 11
+    num_pps_in_circuit = 10
+    encoder = SimulatorProcessParameterEncoder(num_qubits=num_qubits_in_circuit,
+                                               num_pps=num_pps_in_circuit, num_blocks=1,
                                                alpha=1.0, isotropic=True, merge=False)
 
-    noisy_encoder = NoisySimulatorProcessParameterEncoder(num_qubits=num_qubits, num_pps=num_pps,
+    noisy_encoder = NoisySimulatorProcessParameterEncoder(num_qubits=num_qubits_in_circuit,
+                                                          num_pps=num_pps_in_circuit,
                                                           num_blocks=1, alpha=1.0, isotropic=True,
                                                           merge=False)
 
     # Example set of parameters to encode (length should be equal to num_pps)
     np.random.seed(42)
-    parameter1 = np.random.uniform(0, 1, num_pps).tolist()
-    parameter2 = np.random.uniform(0, 1, num_pps).tolist()
+    parameter1 = np.random.uniform(0, 1, num_pps_in_circuit).tolist()
+    parameter2 = np.random.uniform(0, 1, num_pps_in_circuit).tolist()
     parameters = [parameter1, parameter2]  # Combine the parameter sets into a list
 
     print('-' * 50 + "Estimator Results" + '-' * 50)
-    results = encoder.run_circuit(parameters)
-    for result in results:
-        print("Expectation values of observables for set:\r\n", result)
+    estimator_results = encoder.run_circuit(parameters)
+    for estimator_result in estimator_results:
+        print("Expectation values of observables for set:\r\n", estimator_result)
 
-    sampler_encoder = NoisySimulatorSamplerProcessParameterEncoder(num_qubits=num_qubits,
-                                                              num_pps=num_pps, num_blocks=1,
-                                                              alpha=1.0, isotropic=True,
-                                                              merge=False)
-    sampler_results = sampler_encoder.run_circuit(parameters, shots=4096)
+    sampler_encoder = NoisySimulatorSamplerProcessParameterEncoder(num_qubits=num_qubits_in_circuit,
+                                                                   num_pps=num_pps_in_circuit,
+                                                                   num_blocks=1,
+                                                                   alpha=1.0, isotropic=True,
+                                                                   merge=False)
+    sampler_results = sampler_encoder.run_circuit(parameters)
 
     print('-' * 50 + "Sampler Results" + '-' * 50)
-    for result in sampler_results:
-        print("Expectation values of observables for set:\r\n", result)
+    for sampler_result in sampler_results:
+        print("Expectation values of observables for set:\r\n", sampler_result)
 
     # Now use the QuantumComputerProcessParameterEncoder to run on a real device
-    quantum_encoder = QuantumComputerProcessParameterEncoder(num_qubits=num_qubits, num_pps=num_pps,
+    quantum_encoder = QuantumComputerProcessParameterEncoder(num_qubits=num_qubits_in_circuit,
+                                                             num_pps=num_pps_in_circuit,
                                                              num_blocks=1, alpha=1.0,
                                                              isotropic=True, merge=False,
                                                              fake=True)
-    quantum_results = quantum_encoder.run_circuit(parameters, shots=18000)
-    for result in quantum_results:
-        print("Expectation values of observables for set (Real):\r\n", result)
+    quantum_results = quantum_encoder.run_circuit(parameters)
+    # TODO: Convert the raw counts in quantum_results to expectation values and print those instead for easier comparison with the simulator results
+    print('-' * 50 + "Quantum Computer Results" + '-' * 50)
+    for quantum_result in quantum_results:
+        print("Expectation values of observables for set (Real):\r\n", quantum_result)
