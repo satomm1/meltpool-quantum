@@ -9,7 +9,8 @@ import matplotlib.pyplot as plt
 import argparse
 
 from autoencoder import ConvAutoencoder
-from torch_meltpool_datasets import MeltpoolDataset, KMeansMeltpoolDataset, MeltpoolDatasetSampled
+from torch_meltpool_datasets import (MeltpoolDataset, KMeansMeltpoolDataset,
+                                     MeltpoolDatasetSampled, KMeansPrecomputedDataset)
 from utils import save_model, load_model
 
 # device
@@ -404,8 +405,8 @@ def display_reconstructed_meltpools(model, decoder, data_loader):
 
 
 def get_datasets(dataset_type, nn_type, kmeans=False, num_clusters=10000, num_blocks=1,
-                 minibatch=False,
-                 uncertainty=False, fine_tune=False, prev_t=50):
+                 minibatch=False, uncertainty=False, fine_tune=False, prev_t=50,
+                 precomputed=False):
     if uncertainty:
         MeltpoolDatasetClass = MeltpoolDatasetSampled
     else:
@@ -471,6 +472,36 @@ def get_datasets(dataset_type, nn_type, kmeans=False, num_clusters=10000, num_bl
                     sampled=uncertainty,
                     min_shots=1024,
                     max_shots=4096
+                )
+            elif precomputed:
+                train_precomputed_dataset = KMeansPrecomputedDataset(
+                    metadata_location="/mnt/data/meltpool/sampled_data"
+                                      "/train_precomputed_sampled_50000clusters_5shots_1024-4096_metadata.json",
+                    target_latent_vectors_location="./process_parameters/train_latent_vectors.pt",
+                    expanded_index_location="/mnt/data/meltpool/sampled_data"
+                                            "/train_precomputed_sampled_50000clusters_5shots_1024-4096_expanded_index.mmap",
+                    data_location="/mnt/data/meltpool/sampled_data"
+                                  "/train_precomputed_sampled_50000clusters_5shots_1024-4096_data"
+                                  ".mmap"
+                )
+                val_precomputed_dataset = KMeansPrecomputedDataset(
+                    metadata_location="/mnt/data/meltpool/sampled_data"
+                                      "/val_precomputed_sampled_50000clusters_5shots_1024-4096_metadata.json",
+                    target_latent_vectors_location="./process_parameters/val_latent_vectors.pt",
+                    expanded_index_location="/mnt/data/meltpool/sampled_data"
+                                            "/val_precomputed_sampled_50000clusters_5shots_1024-4096_expanded_index.mmap",
+                    data_location="/mnt/data/meltpool/sampled_data"
+                                  "/val_precomputed_sampled_50000clusters_5shots_1024-4096_data"
+                                  ".mmap"
+                )
+                test_precomputed_dataset = KMeansPrecomputedDataset(
+                    metadata_location="/mnt/data/meltpool/sampled_data"
+                                      "/test_precomputed_sampled_50000clusters_5shots_1024-4096_metadata.json",
+                    target_latent_vectors_location="./process_parameters/test_latent_vectors.pt",
+                    expanded_index_location="/mnt/data/meltpool/sampled_data"
+                                            "/test_precomputed_sampled_50000clusters_5shots_1024-4096_expanded_index.mmap",
+                    data_location="/mnt/data/meltpool/sampled_data"
+                                  "/test_precomputed_sampled_50000clusters_5shots_1024-4096_data.mmap"
                 )
             else:
                 train_dataset = MeltpoolDatasetClass(
@@ -638,6 +669,9 @@ if __name__ == "__main__":
                         help='Number of clusters to use if --kmeans is set')
     parser.add_argument('--minibatch', action='store_true',
                         help='If set, use smaller batches for training to reduce memory usage (only applicable for LSTM model with quantum inputs)')
+    parser.add_argument('--precomputed', action='store_true', help='If set, use precomputed '
+                                                                   'k-means clustered datasets instead of computing shots on the fly ('
+                                                                   'only applicable for LSTM model with quantum inputs)')
     parser.add_argument('--test_only', action='store_true', help='If set, only run the test phase using a pre-trained model')
     parser.add_argument('--show_decoded', action='store_true', help='If set, display reconstructed meltpool images after testing')
     parser.add_argument('--uncertainty', action='store_true',
@@ -698,8 +732,12 @@ if __name__ == "__main__":
     if args.dataset == 'quantum':
         name += f"_{n_blocks}blocks"
 
-    if uncertainty:
+    if args.precomputed:
+        name += "_precomputed_sampled"
+        n_parameters += 1  # Account for shots feature in precomputed datasets
+    elif uncertainty:
         name += "_sampled"
+        n_parameters += 1  # Account for shots feature when not using precomputed datasets
 
     # Initialize model, loss function, and optimizer
     model, autoencoder = get_model(nn_type, n_parameters, latent_dim, hidden_size,
@@ -710,7 +748,7 @@ if __name__ == "__main__":
     if fine_tune_network:
         name = f"{name}_ft"
 
-    if uncertainty:
+    if uncertainty or args.precomputed:
         loss_function = nn.GaussianNLLLoss()
     else:
         loss_function = nn.MSELoss()
@@ -726,7 +764,8 @@ if __name__ == "__main__":
         minibatch=args.minibatch,
         uncertainty=args.uncertainty,
         fine_tune=fine_tune_network,
-        prev_t=prev_time_steps
+        prev_t=prev_time_steps,
+        precomputed=args.precomputed
     )
 
     # ------------------------- Training ------------------------ #
