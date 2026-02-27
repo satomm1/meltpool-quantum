@@ -182,7 +182,8 @@ def train_network(model, criterion, optimizer, train_loader, val_loader, num_epo
                   log_dir="runs/lstm_experiment",
                   uncertainty=False,
                   fine_tune=False,
-                  autoencoder=None):
+                  autoencoder=None,
+                  precomputed_data=False):
     """
     Args:
     model: the neural network model to train
@@ -200,6 +201,7 @@ def train_network(model, criterion, optimizer, train_loader, val_loader, num_epo
                         latent vectors
     autoencoder: the pre-trained autoencoder whose decoder will be used to compute the loss
                         in image space during fine-tuning
+    precomputed_data: if data is using precomputed sampling data
     """
 
     # Initialize TensorBoard writer
@@ -265,7 +267,7 @@ def train_network(model, criterion, optimizer, train_loader, val_loader, num_epo
             outputs = model(pp)
             if fine_tune:
                 outputs = autoencoder.decode(outputs)
-            if uncertainty:
+            if uncertainty or precomputed_data:
                 mean = outputs[:, :model.latent_dim]
                 log_var = outputs[:, model.latent_dim:]
                 var = torch.exp(log_var)
@@ -298,7 +300,7 @@ def train_network(model, criterion, optimizer, train_loader, val_loader, num_epo
                 outputs = model(pp)
                 if fine_tune:
                     outputs = autoencoder.decode(outputs)
-                if uncertainty:
+                if uncertainty or precomputed_data:
                     mean = outputs[:, :model.latent_dim]
                     log_var = outputs[:, model.latent_dim:]
                     var = torch.exp(log_var)
@@ -346,7 +348,7 @@ def train_network(model, criterion, optimizer, train_loader, val_loader, num_epo
 
 
 def test_network(model, criterion, test_loader, uncertainty=False,
-                 fine_tune=False, autoencoder=None):
+                 fine_tune=False, autoencoder=None, precomputed_data=False):
     if fine_tune and autoencoder is None:
         raise ValueError("If fine_tune is True, a pre-trained autoencoder must be provided.")
 
@@ -362,7 +364,7 @@ def test_network(model, criterion, test_loader, uncertainty=False,
             outputs = model(pp)
             if fine_tune:
                 outputs = autoencoder.decode(outputs)
-            if uncertainty:
+            if uncertainty or precomputed_data:
                 mean = outputs[:, :model.latent_dim]
                 log_var = outputs[:, model.latent_dim:]
                 var = torch.exp(log_var)
@@ -790,7 +792,8 @@ if __name__ == "__main__":
             log_dir=log_dir,
             uncertainty=uncertainty,
             fine_tune=fine_tune_network,
-            autoencoder=autoencoder
+            autoencoder=autoencoder,
+            precomputed_data=args.precomputed
         )
 
     # ------------------------ Testing ------------------------ #
@@ -801,7 +804,8 @@ if __name__ == "__main__":
     # Test the model
     test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=False)
     test_network(model, loss_function, test_loader, uncertainty=uncertainty,
-                 fine_tune=fine_tune_network, autoencoder=autoencoder)
+                 fine_tune=fine_tune_network, autoencoder=autoencoder,
+                 precomputed_data=args.precomputed)
 
     if args.show_decoded:
         # Load the pre-trained decoder
