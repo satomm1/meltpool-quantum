@@ -77,7 +77,7 @@ class MeltpoolLSTM(nn.Module):
             # If estimating uncertainty, we will output both mean and variance, so we want to
             # have a different head for outputting the variance (or log variance) to ensure it can
             # learn a different mapping if needed.
-            self.variance_head1 = nn.Linear(hidden_size, latent_dim)
+            self.variance_head = nn.Linear(hidden_size, latent_dim)
             self._init_head(self.variance_head)
 
     @staticmethod
