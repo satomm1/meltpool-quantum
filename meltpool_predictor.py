@@ -69,19 +69,24 @@ class MeltpoolLSTM(nn.Module):
 
         # The final fully-connected layer that maps the LSTM's output
         # to the desired latent vector dimension.
-        output_dim = self.latent_dim
-        if self.uncertainty_estimation:
-            output_dim *= 2  # If estimating uncertainty, output both mean and variance
-        self.regressor_head = nn.Linear(hidden_size, output_dim)
-        self._init_regressor_head()
+        self.regressor_head = nn.Linear(hidden_size, latent_dim)
+        self._init_head(self.regressor_head)
 
-    def _init_regressor_head(self):
+        if self.uncertainty_estimation:
+            # If estimating uncertainty, we will output both mean and variance, so we want to
+            # have a different head for outputting the variance (or log variance) to ensure it can
+            # learn a different mapping if needed.
+            self.variance_head1 = nn.Linear(hidden_size, latent_dim)
+            self._init_head(self.variance_head)
+
+    @staticmethod
+    def _init_head(head):
         """
         Initialize the weights of the regressor head using Xavier initialization.
         """
-        nn.init.xavier_uniform_(self.regressor_head.weight)
-        if self.regressor_head.bias is not None:
-            nn.init.zeros_(self.regressor_head.bias)
+        nn.init.xavier_uniform_(head.weight)
+        if head.bias is not None:
+            nn.init.zeros_(head.bias)
 
     def forward(self, x):
         """
