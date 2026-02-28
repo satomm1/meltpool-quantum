@@ -420,6 +420,48 @@ def display_reconstructed_meltpools(model, decoder, data_loader):
                     return
 
 
+def evaluate_uncertainty_results(model, autoencoder, dataloader):
+    model.eval()
+    autoencoder.eval()
+    with torch.no_grad():
+        for batch in dataloader:
+            pp, target = batch
+            pp = pp.to(DEVICE)
+            target = target.to(DEVICE)
+            outputs = model(pp)
+
+            mean = outputs[:, :model.latent_dim]
+            log_var = outputs[:, model.latent_dim:]
+            var = torch.exp(log_var)
+
+            num_shots = pp[
+                :, 0, -1]  # Assuming shots were appended as the last feature in the input
+            num_shots = 1 / num_shots ** 2  # Convert shots to uncertainty scaling factor
+            num_shots = num_shots.cpu().numpy().astype(int)
+
+            # Decode the latent vectors back to images
+            reconstructed_images = autoencoder.decode(mean)
+            target_images = autoencoder.decode(target)
+
+            # Plot a few examples
+            for i in range(min(5, pp.size(0))):
+                plt.figure(figsize=(6, 10))
+                plt.subplot(3, 2, 1)
+                plt.title(f"Target Meltpool")
+                plt.imshow(target_images[5 * i].cpu().numpy().squeeze(), cmap='gray')
+
+                for j in range(5):
+                    plt.subplot(3, 2, 2 + j)
+                    plt.title(f"Num Shots: {num_shots[5 * i + j]}, Var:"
+                              f"{var[5 * i + j].mean().item():.4f}")
+                    plt.imshow(reconstructed_images[5 * i + j].cpu().numpy().squeeze(), cmap='gray')
+                plt.show()
+
+                user_input = input("Press Enter to continue to the next example or 'q' to quit: ")
+                if user_input.lower() == 'q':
+                    return
+
+
 def get_datasets(dataset_type, nn_type, kmeans=False, num_clusters=10000, num_blocks=1,
                  minibatch=False, uncertainty=False, fine_tune=False, prev_t=50,
                  precomputed=False):
@@ -828,3 +870,5 @@ if __name__ == "__main__":
         load_model(decoder_trained, "models/autoencoder_best_BCE512.pth")
         # Display reconstructed meltpool images
         display_reconstructed_meltpools(model, decoder_trained, test_loader)
+        # display_reconstructed_meltpools(model, decoder_trained, test_loader)
+        evaluate_uncertainty_results(model, decoder_trained, test_loader)
