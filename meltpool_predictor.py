@@ -51,8 +51,6 @@ class MeltpoolLSTM(nn.Module):
         # The LSTM layer processes the input sequence.
         # batch_first=True means the input tensors will have shape (batch, seq, feature)
         lstm_input_size = self.num_parameters
-        if self.uncertainty_estimation:
-            lstm_input_size += 1  # Add an extra feature for number of shots
         self.lstm = nn.LSTM(
             input_size=lstm_input_size,
             hidden_size=hidden_size,
@@ -755,16 +753,12 @@ if __name__ == "__main__":
     if args.precomputed:
         name += "_precomputed_sampled"
         n_parameters += 1  # Account for shots feature in precomputed datasets
-        network_output_size = latent_dim * 2  # Output both mean and variance for uncertainty estimation
     elif uncertainty:
         name += "_sampled"
         n_parameters += 1  # Account for shots feature when not using precomputed datasets
-        network_output_size = latent_dim * 2  # Output both mean and variance for uncertainty estimation
-    else:
-        network_output_size = latent_dim
 
     # Initialize model, loss function, and optimizer
-    model, autoencoder = get_model(nn_type, n_parameters, network_output_size, hidden_size,
+    model, autoencoder = get_model(nn_type, n_parameters, latent_dim, hidden_size,
                                    num_layers, dropout_prob, uncertainty,
                                    fine_tune=fine_tune_network,
                                    model_name=name, precomputed_data=args.precomputed)
