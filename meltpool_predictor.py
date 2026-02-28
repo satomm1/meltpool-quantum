@@ -115,6 +115,16 @@ class MeltpoolLSTM(nn.Module):
         # Pass the summarized sequence information through the final regressor head
         predicted_latent_vector = self.regressor_head(last_hidden_state)
 
+        if self.uncertainty_estimation:
+            predicted_variance = self.variance_head(last_hidden_state)
+            # We can choose to output log variance for numerical stability, or variance directly.
+            # Here we will output log variance to ensure the model can learn to output a wide range of variances.
+            predicted_log_variance = predicted_variance
+            # Clamp to prevent too large
+            predicted_log_variance = torch.clamp(predicted_log_variance, min=-10, max=10)
+            predicted_latent_vector = torch.cat((predicted_latent_vector, predicted_log_variance),
+                                                dim=1)
+
         return predicted_latent_vector
 
 class MeltpoolNN(nn.Module):
@@ -273,8 +283,8 @@ def train_network(model, criterion, optimizer, train_loader, val_loader, num_epo
             if fine_tune:
                 outputs = autoencoder.decode(outputs)
             if uncertainty or precomputed_data:
-                mean = outputs[:, :int(model.latent_dim / 2)]
-                log_var = outputs[:, int(model.latent_dim / 2):]
+                mean = outputs[:, :model.latent_dim]
+                log_var = outputs[:, model.latent_dim:]
                 var = torch.exp(log_var)
                 loss = criterion(mean, target, var)
             else:
@@ -306,8 +316,8 @@ def train_network(model, criterion, optimizer, train_loader, val_loader, num_epo
                 if fine_tune:
                     outputs = autoencoder.decode(outputs)
                 if uncertainty or precomputed_data:
-                    mean = outputs[:, :int(model.latent_dim / 2)]
-                    log_var = outputs[:, int(model.latent_dim / 2):]
+                    mean = outputs[:, :model.latent_dim]
+                    log_var = outputs[:, model.latent_dim:]
                     var = torch.exp(log_var)
                     loss = criterion(mean, target, var)
                 else:
@@ -370,8 +380,8 @@ def test_network(model, criterion, test_loader, uncertainty=False,
             if fine_tune:
                 outputs = autoencoder.decode(outputs)
             if uncertainty or precomputed_data:
-                mean = outputs[:, :int(model.latent_dim / 2)]
-                log_var = outputs[:, int(model.latent_dim / 2):]
+                mean = outputs[:, :model.latent_dim]
+                log_var = outputs[:, model.latent_dim:]
                 var = torch.exp(log_var)
                 loss = criterion(mean, target, var)
             else:
