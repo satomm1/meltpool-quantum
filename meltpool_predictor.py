@@ -27,7 +27,7 @@ class MeltpoolLSTM(nn.Module):
     """
 
     def __init__(self, num_parameters, latent_vec_dim, hidden_size=256, num_layers=2,
-                 drop_prob=0.2, uncertainty_estimation=False):
+                 drop_prob=0.2, uncertainty_estimation=False, precomputed_data=False):
         """
         Args:
             num_parameters (int): The number of features in the input sequence (e.g.,
@@ -46,6 +46,7 @@ class MeltpoolLSTM(nn.Module):
         self.lstm_hidden_size = hidden_size
         self.lstm_num_layers = num_layers
         self.uncertainty_estimation = uncertainty_estimation
+        self.precomputed_data = precomputed_data
 
         # The LSTM layer processes the input sequence.
         # batch_first=True means the input tensors will have shape (batch, seq, feature)
@@ -72,7 +73,7 @@ class MeltpoolLSTM(nn.Module):
         self.regressor_head = nn.Linear(hidden_size, latent_dim)
         self._init_head(self.regressor_head)
 
-        if self.uncertainty_estimation:
+        if self.uncertainty_estimation or self.precomputed_data:
             # If estimating uncertainty, we will output both mean and variance, so we want to
             # have a different head for outputting the variance (or log variance) to ensure it can
             # learn a different mapping if needed.
@@ -115,7 +116,7 @@ class MeltpoolLSTM(nn.Module):
         # Pass the summarized sequence information through the final regressor head
         predicted_latent_vector = self.regressor_head(last_hidden_state)
 
-        if self.uncertainty_estimation:
+        if self.uncertainty_estimation or self.precomputed_data:
             predicted_variance = self.variance_head(last_hidden_state)
             # We can choose to output log variance for numerical stability, or variance directly.
             # Here we will output log variance to ensure the model can learn to output a wide range of variances.
@@ -629,7 +630,7 @@ def get_datasets(dataset_type, nn_type, kmeans=False, num_clusters=10000, num_bl
 
 
 def get_model(nn_type, num_parameters, latent_dim, hidden_size, num_layers, drop_prob,
-              uncertainty, fine_tune=False, model_name=None):
+              uncertainty, fine_tune=False, model_name=None, precomputed_data=False):
     if nn_type == 'lstm':
         model = MeltpoolLSTM(
             num_parameters=num_parameters,
@@ -637,7 +638,8 @@ def get_model(nn_type, num_parameters, latent_dim, hidden_size, num_layers, drop
             hidden_size=hidden_size,
             num_layers=num_layers,
             drop_prob=drop_prob,
-            uncertainty_estimation=uncertainty
+            uncertainty_estimation=uncertainty,
+            precomputed_data=precomputed_data
         ).to(DEVICE)
     elif nn_type == 'nn':
         model = MeltpoolNN(
@@ -765,7 +767,7 @@ if __name__ == "__main__":
     model, autoencoder = get_model(nn_type, n_parameters, network_output_size, hidden_size,
                                    num_layers, dropout_prob, uncertainty,
                                    fine_tune=fine_tune_network,
-                                   model_name=name)
+                                   model_name=name, precomputed_data=args.precomputed)
 
     if fine_tune_network:
         name = f"{name}_ft"
