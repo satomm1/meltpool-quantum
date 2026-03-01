@@ -535,32 +535,33 @@ def get_datasets(dataset_type, nn_type, kmeans=False, num_clusters=10000, num_bl
                 print("Using precomputed dataset from sampled shots for LSTM with quantum inputs.")
                 train_dataset = KMeansPrecomputedDataset(
                     metadata_location="/mnt/data/meltpool/sampled_data"
-                                      "/train_precomputed_sampled_50000clusters_5shots_1024-4096_metadata.json",
+                                      "/train_precomputed_sampled_50000clusters_5shots_256-4096_metadata.json",
                     target_latent_vectors_location="./process_parameters/train_latent_vectors.pt",
                     expanded_index_location="/mnt/data/meltpool/sampled_data"
-                                            "/train_precomputed_sampled_50000clusters_5shots_1024-4096_expanded_index.mmap",
+                                            "/train_precomputed_sampled_50000clusters_5shots_256-4096_expanded_index.mmap",
                     data_location="/mnt/data/meltpool/sampled_data"
-                                  "/train_precomputed_sampled_50000clusters_5shots_1024-4096_data"
+                                  "/train_precomputed_sampled_50000clusters_5shots_256-4096_data"
                                   ".mmap"
                 )
                 val_dataset = KMeansPrecomputedDataset(
                     metadata_location="/mnt/data/meltpool/sampled_data"
-                                      "/val_precomputed_sampled_50000clusters_5shots_1024-4096_metadata.json",
+                                      "/val_precomputed_sampled_50000clusters_5shots_256-4096_metadata.json",
                     target_latent_vectors_location="./process_parameters/val_latent_vectors.pt",
                     expanded_index_location="/mnt/data/meltpool/sampled_data"
-                                            "/val_precomputed_sampled_50000clusters_5shots_1024-4096_expanded_index.mmap",
+                                            "/val_precomputed_sampled_50000clusters_5shots_256-4096_expanded_index.mmap",
                     data_location="/mnt/data/meltpool/sampled_data"
-                                  "/val_precomputed_sampled_50000clusters_5shots_1024-4096_data"
+                                  "/val_precomputed_sampled_50000clusters_5shots_256-4096_data"
                                   ".mmap"
                 )
                 test_dataset = KMeansPrecomputedDataset(
                     metadata_location="/mnt/data/meltpool/sampled_data"
-                                      "/test_precomputed_sampled_50000clusters_5shots_1024-4096_metadata.json",
+                                      "/test_precomputed_sampled_50000clusters_5shots_256-4096_metadata.json",
                     target_latent_vectors_location="./process_parameters/test_latent_vectors.pt",
                     expanded_index_location="/mnt/data/meltpool/sampled_data"
-                                            "/test_precomputed_sampled_50000clusters_5shots_1024-4096_expanded_index.mmap",
+                                            "/test_precomputed_sampled_50000clusters_5shots_256-4096_expanded_index.mmap",
                     data_location="/mnt/data/meltpool/sampled_data"
-                                  "/test_precomputed_sampled_50000clusters_5shots_1024-4096_data.mmap"
+                                  "/test_precomputed_sampled_50000clusters_5shots_256-4096_data"
+                                  ".mmap"
                 )
             else:
                 train_dataset = MeltpoolDatasetClass(
