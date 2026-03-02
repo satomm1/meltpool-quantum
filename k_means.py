@@ -171,7 +171,8 @@ class ClusterEncoder:
                  data_processed_directory="./process_parameters/",
                  alpha=1.0,
                  minibatch=False,
-                 sample=False
+                 sample=False,
+                 num_shots=4096
                  ):
 
         with open(kmeans_path, 'rb') as f:
@@ -179,6 +180,7 @@ class ClusterEncoder:
         self.cluster_centers = kmeans.cluster_centers_
         self.minibatch = minibatch
         self.sample = sample
+        self.num_shots = num_shots
 
         self.data_processed_directory = data_processed_directory
 
@@ -203,7 +205,8 @@ class ClusterEncoder:
             memmap_name = os.path.join(kmeans_dir,
                                        f"encoded_{len(self.cluster_centers)}clusters"
                                        f"{"_mb" if self.minibatch else ""}_iso{self.num_pps}"
-                                       f"_{self.num_blocks}blocks_sampled.mmap")
+                                       f"_{self.num_blocks}blocks_sampled_"
+                                       f"{self.num_shots}shots.mmap")
             self.encoded_clusters = np.memmap(memmap_name, dtype=np.uint16, mode='w+',
                                               shape=memmap_shape)
         else:  # Use the Estimator encoder
@@ -237,7 +240,7 @@ class ClusterEncoder:
         i = 0
         for cluster_center in tqdm.tqdm(self.cluster_centers, desc="Encoding cluster centers"):
             # Perform the encoding and store the result
-            result = self.encoder.run_circuit(cluster_center)
+            result = self.encoder.run_circuit(cluster_center, shots=self.num_shots)
             x_counts = result[0]['x_counts']
             y_counts = result[0]['y_counts']
             z_counts = result[0]['z_counts']
@@ -367,6 +370,7 @@ if __name__ == "__main__":
     parser.add_argument("--encode", action="store_true", help="Whether to encode the cluster centers into quantum circuits")
     parser.add_argument("--sampler_encode", action="store_true",
                         help="Whether to encode the cluster centers using a sampler-based encoding method (instead of the default encoding method)")
+    parser.add_argument("--num_shots", type=int, default=4096, )
     parser.add_argument("--encode_blocks", type=int, default=1, help="Number of blocks to use in "
                                                                      "quantum encoding of cluster centers")
     parser.add_argument("--encode_alpha", type=float, default=1.0,
@@ -399,7 +403,8 @@ if __name__ == "__main__":
                                  alpha=args.encode_alpha,
                                  data_processed_directory=pp_dir,
                                  minibatch=args.minibatch,
-                                 sample=args.sampler_encode)
+                                 sample=args.sampler_encode,
+                                 num_shots=args.num_shots)
         encoder.encode_clusters()
 
     if args.map:
