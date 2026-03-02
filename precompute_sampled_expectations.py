@@ -44,13 +44,21 @@ def precompute_kmeans_sampled_expectations(
     if flush_every_samples <= 0:
         raise ValueError("flush_every_samples must be > 0")
 
-    output_data_location, output_expanded_index_location, output_metadata_location = _resolve_output_paths(
+    (
+        output_data_location,
+        output_expanded_index_location,
+        output_metadata_location,
+        cluster_ev_cache_data_location,
+        cluster_ev_cache_metadata_location,
+    ) = _resolve_output_paths(
         cluster_map_location=cluster_map_location,
+        encoded_clusters_location=encoded_clusters_location,
         min_shots=min_shots,
         max_shots=max_shots,
+        num_qubits=num_qubits,
         num_clusters=num_clusters,
         output_dir=output_dir,
-        dataset=dataset
+        dataset=dataset,
     )
 
     with open(index_location, "rb") as f:
@@ -73,6 +81,21 @@ def precompute_kmeans_sampled_expectations(
     observables = get_observables(num_qubits)
     base_feature_dim = len(observables)
     num_features = base_feature_dim + 1
+    rng = np.random.default_rng(42)
+
+    cluster_ev_cache = _load_or_build_cluster_ev_cache(
+        encoded_clusters=encoded_clusters,
+        observables=observables,
+        shot_values=shot_values,
+        num_clusters=num_clusters,
+        base_feature_dim=base_feature_dim,
+        cache_data_location=cluster_ev_cache_data_location,
+        cache_metadata_location=cluster_ev_cache_metadata_location,
+        encoded_clusters_location=encoded_clusters_location,
+        num_qubits=num_qubits,
+        resume=resume,
+        rng=rng,
+    )
 
     num_sequences_expanded = num_samples * num_shot_values
     output_shape = (num_sequences_expanded, 50, num_features)
@@ -115,6 +138,8 @@ def precompute_kmeans_sampled_expectations(
         "num_qubits": int(num_qubits),
         "num_features": int(num_features),
         "base_feature_dim_without_shot": int(base_feature_dim),
+        "cluster_ev_cache_data_path": str(Path(cluster_ev_cache_data_location).resolve()),
+        "cluster_ev_cache_metadata_path": str(Path(cluster_ev_cache_metadata_location).resolve()),
         "min_shots": int(min_shots),
         "max_shots": int(max_shots),
         "dtype": "float32",
@@ -150,13 +175,12 @@ def precompute_kmeans_sampled_expectations(
         start = 50 * sample_idx
         end = 50 * (sample_idx + 1)
         cluster_indices = cluster_map[start:end]
-        counts = encoded_clusters[cluster_indices]
 
         for shot_idx, num_shots in enumerate(shot_values):
             output_idx = sample_idx * num_shot_values + shot_idx
 
-            pp = compute_all_expectation_values(counts, observables, num_shots)
-            output_data[output_idx, :, :base_feature_dim] = pp.astype(np.float32, copy=False)
+            output_data[output_idx, :, :base_feature_dim] = cluster_ev_cache[
+                shot_idx, cluster_indices, :]
             output_data[output_idx, :, -1] = np.float32(1.0 / np.sqrt(num_shots))
 
             # Store the mapping from expanded index back to original sample index for reference
@@ -190,11 +214,13 @@ def precompute_kmeans_sampled_expectations(
 
 def _resolve_output_paths(
     cluster_map_location: str,
+        encoded_clusters_location: str,
     min_shots: int,
     max_shots: int,
+        num_qubits: int,
     num_clusters: int,
     output_dir: Optional[str],
-        dataset: str
+        dataset: str,
 ):
     auto_prefix = (
         f"{dataset}_precomputed_sampled_"
@@ -210,8 +236,201 @@ def _resolve_output_paths(
     output_expanded_index_location = str(
         (resolved_output_dir / f"{auto_prefix}_expanded_index.mmap").resolve())
     output_metadata_location = str((resolved_output_dir / f"{auto_prefix}_metadata.json").resolve())
+    cache_prefix = (
+        f"cluster_ev_cache_{Path(encoded_clusters_location).stem}"
+        f"_{num_clusters}clusters_q{num_qubits}"
+        f"_pow2shots_{min_shots}-{max_shots}"
+    ).replace(" ", "_")
+    cluster_ev_cache_data_location = str(
+        (resolved_output_dir / f"{cache_prefix}_data.mmap").resolve())
+    cluster_ev_cache_metadata_location = str(
+        (resolved_output_dir / f"{cache_prefix}_metadata.json").resolve())
 
-    return output_data_location, output_expanded_index_location, output_metadata_location
+    return (
+        output_data_location,
+        output_expanded_index_location,
+        output_metadata_location,
+        cluster_ev_cache_data_location,
+        cluster_ev_cache_metadata_location,
+    )
+
+
+def _cache_metadata_matches(
+        metadata: dict,
+        shot_values,
+        num_clusters: int,
+        num_qubits: int,
+        base_feature_dim: int,
+        encoded_clusters_location: str,
+):
+    expected_shape = [len(shot_values), num_clusters, base_feature_dim]
+    checks = (
+        metadata.get("status") == "completed",
+        metadata.get("dtype") == "float32",
+        metadata.get("shot_values") == [int(s) for s in shot_values],
+        metadata.get("num_clusters") == int(num_clusters),
+        metadata.get("num_qubits") == int(num_qubits),
+        metadata.get("num_features") == int(base_feature_dim),
+        metadata.get("shape") == expected_shape,
+        metadata.get("source_encoded_clusters_path") == str(
+            Path(encoded_clusters_location).resolve()),
+    )
+    return all(checks)
+
+
+def _load_or_build_cluster_ev_cache(
+        encoded_clusters,
+        observables,
+        shot_values,
+        num_clusters: int,
+        base_feature_dim: int,
+        cache_data_location: str,
+        cache_metadata_location: str,
+        encoded_clusters_location: str,
+        num_qubits: int,
+        resume: bool,
+        rng: np.random.Generator,
+):
+    cache_shape = (len(shot_values), num_clusters, base_feature_dim)
+    cache_progress_location = f"{cache_metadata_location}.progress.json"
+    expected_shots = [int(s) for s in shot_values]
+
+    if Path(cache_data_location).exists() and Path(cache_metadata_location).exists():
+        with open(cache_metadata_location, "r", encoding="utf-8") as f:
+            existing_metadata = json.load(f)
+        if _cache_metadata_matches(
+                metadata=existing_metadata,
+                shot_values=shot_values,
+                num_clusters=num_clusters,
+                num_qubits=num_qubits,
+                base_feature_dim=base_feature_dim,
+                encoded_clusters_location=encoded_clusters_location,
+        ):
+            print(f"Reusing cluster EV cache: {cache_data_location}")
+            return np.memmap(
+                cache_data_location,
+                dtype=np.float32,
+                mode="r",
+                shape=cache_shape,
+            )
+        print("Existing cluster EV cache metadata mismatch. Rebuilding cache.")
+
+    cache_mode = "w+"
+    next_shot_idx = 0
+    next_cluster_idx = 0
+    if resume and Path(cache_data_location).exists() and Path(
+            cache_metadata_location).exists() and Path(
+            cache_progress_location
+    ).exists():
+        with open(cache_metadata_location, "r", encoding="utf-8") as f:
+            existing_metadata = json.load(f)
+        if (
+                existing_metadata.get("status") == "in_progress"
+                and existing_metadata.get("shot_values") == expected_shots
+                and existing_metadata.get("shape") == list(cache_shape)
+                and existing_metadata.get("source_encoded_clusters_path") == str(
+            Path(encoded_clusters_location).resolve())
+        ):
+            cache_mode = "r+"
+            with open(cache_progress_location, "r", encoding="utf-8") as f:
+                progress_state = json.load(f)
+            next_shot_idx = int(progress_state.get("next_shot_idx", 0))
+            next_cluster_idx = int(progress_state.get("next_cluster_idx", 0))
+            print(
+                "Resuming cluster EV cache build from "
+                f"shot_idx={next_shot_idx}, cluster_idx={next_cluster_idx}."
+            )
+
+    cluster_ev_cache = np.memmap(
+        cache_data_location,
+        dtype=np.float32,
+        mode=cache_mode,
+        shape=cache_shape,
+    )
+
+    cache_metadata = {
+        "cluster_ev_cache_data_path": str(Path(cache_data_location).resolve()),
+        "cluster_ev_cache_progress_path": str(Path(cache_progress_location).resolve()),
+        "source_encoded_clusters_path": str(Path(encoded_clusters_location).resolve()),
+        "num_clusters": int(num_clusters),
+        "num_qubits": int(num_qubits),
+        "num_features": int(base_feature_dim),
+        "num_shot_values": int(len(shot_values)),
+        "shot_values": expected_shots,
+        "dtype": "float32",
+        "shape": list(cache_shape),
+        "status": "in_progress",
+    }
+    with open(cache_metadata_location, "w", encoding="utf-8") as f:
+        json.dump(cache_metadata, f, indent=2)
+
+    for shot_idx in range(next_shot_idx, len(shot_values)):
+        num_shots = int(shot_values[shot_idx])
+        start_cluster_idx = next_cluster_idx if shot_idx == next_shot_idx else 0
+        for cluster_idx in tqdm.tqdm(
+                range(start_cluster_idx, num_clusters),
+                desc=f"Building cluster cache (shots={num_shots})",
+                unit="cluster",
+                mininterval=1.0,
+                maxinterval=10.0,
+                initial=start_cluster_idx,
+                total=num_clusters,
+        ):
+            cluster_counts = encoded_clusters[cluster_idx:cluster_idx + 1]
+            try:
+                pp = compute_all_expectation_values(
+                    cluster_counts,
+                    observables,
+                    num_shots,
+                    rng=rng,
+                )[0]
+            except ValueError as exc:
+                raise ValueError(
+                    f"Failed while building cluster EV cache for cluster_idx={cluster_idx}, "
+                    f"num_shots={num_shots}: {exc}"
+                ) from exc
+            cluster_ev_cache[shot_idx, cluster_idx, :] = pp.astype(np.float32, copy=False)
+
+            if ((cluster_idx + 1) % 1000 == 0) or (cluster_idx + 1 == num_clusters):
+                cluster_ev_cache.flush()
+                with open(cache_progress_location, "w", encoding="utf-8") as f:
+                    json.dump(
+                        {
+                            "next_shot_idx": shot_idx,
+                            "next_cluster_idx": cluster_idx + 1,
+                            "updated_at_utc": datetime.now(timezone.utc).isoformat(),
+                        },
+                        f,
+                        indent=2,
+                    )
+
+        with open(cache_progress_location, "w", encoding="utf-8") as f:
+            json.dump(
+                {
+                    "next_shot_idx": shot_idx + 1,
+                    "next_cluster_idx": 0,
+                    "updated_at_utc": datetime.now(timezone.utc).isoformat(),
+                },
+                f,
+                indent=2,
+            )
+
+    cluster_ev_cache.flush()
+    cache_metadata["status"] = "completed"
+    cache_metadata["completed_at_utc"] = datetime.now(timezone.utc).isoformat()
+    with open(cache_metadata_location, "w", encoding="utf-8") as f:
+        json.dump(cache_metadata, f, indent=2)
+
+    cache_progress_path = Path(cache_progress_location)
+    if cache_progress_path.exists():
+        cache_progress_path.unlink()
+
+    return np.memmap(
+        cache_data_location,
+        dtype=np.float32,
+        mode="r",
+        shape=cache_shape,
+    )
 
 
 def _powers_of_two_in_range(min_shots: int, max_shots: int):
