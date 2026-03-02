@@ -2,6 +2,7 @@ import torch
 import torch.nn as nn
 
 from qiskit.quantum_info import SparsePauliOp
+from scipy.stats import multivariate_hypergeom
 
 import numpy as np
 from functools import lru_cache
@@ -187,7 +188,25 @@ def _get_observable_precompute(labels, num_states: int):
     return idx_x, idx_y, idx_z, eigen_x, eigen_y, eigen_z
 
 
-def compute_all_expectation_values(measurement_counts, observables, num_shots):
+def _sample_counts_without_replacement(counts: np.ndarray, num_shots: int,
+                                       rng: np.random.Generator):
+    total_counts = int(np.sum(counts))
+    if total_counts == 0:
+        return np.zeros_like(counts)
+    if num_shots > total_counts:
+        raise ValueError(
+            f"Cannot sample {num_shots} shots without replacement from only {total_counts} available shots."
+        )
+    if num_shots == total_counts:
+        return counts.astype(np.int64, copy=True)
+    return multivariate_hypergeom.rvs(
+        counts.astype(np.int64, copy=False),
+        n=num_shots,
+        random_state=rng,
+    )
+
+
+def compute_all_expectation_values(measurement_counts, observables, num_shots, rng=None):
     """
     Compute the expectation values for a list of observables.
 
@@ -195,10 +214,16 @@ def compute_all_expectation_values(measurement_counts, observables, num_shots):
         measurement_counts: Measurement results as (t, 3, 2^num_qubits) array of counts for x/y/z
                             measurements
         observables: List of SparsePauliOp representing the observables
-        num_shots: Total number of shots taken for the measurement
+        num_shots: Number of shots to sample from counts (without replacement)
+        rng: Optional numpy random Generator for reproducible sampling
     Returns:
         the expectation values for each observable as an array of floats: shape (t, num_observables)
     """
+    if num_shots <= 0:
+        raise ValueError("num_shots must be > 0.")
+    if rng is None:
+        rng = np.random.default_rng()
+
     num_times = measurement_counts.shape[0]
     num_observables = len(observables)
     evs = np.zeros((num_times, num_observables), dtype=np.float64)
@@ -217,9 +242,15 @@ def compute_all_expectation_values(measurement_counts, observables, num_shots):
         y_sum = np.sum(y_counts)
         z_sum = np.sum(z_counts)
 
-        x_counts_sampled = np.random.multinomial(num_shots, x_counts / x_sum) if x_sum else np.zeros_like(x_counts)
-        y_counts_sampled = np.random.multinomial(num_shots, y_counts / y_sum) if y_sum else np.zeros_like(y_counts)
-        z_counts_sampled = np.random.multinomial(num_shots, z_counts / z_sum) if z_sum else np.zeros_like(z_counts)
+        x_counts_sampled = (
+            _sample_counts_without_replacement(x_counts, num_shots, rng)
+        )
+        y_counts_sampled = (
+            _sample_counts_without_replacement(y_counts, num_shots, rng)
+        )
+        z_counts_sampled = (
+            _sample_counts_without_replacement(z_counts, num_shots, rng)
+        )
 
         if idx_x.size:
             evs[t, idx_x] = (eigen_x.T @ x_counts_sampled) / num_shots if x_sum else 0.0
