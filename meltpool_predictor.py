@@ -68,14 +68,14 @@ class MeltpoolLSTM(nn.Module):
 
         # The final fully-connected layer that maps the LSTM's output
         # to the desired latent vector dimension.
-        self.regressor_head = nn.Linear(hidden_size, latent_dim)
+        self.regressor_head = nn.Linear(hidden_size, self.latent_dim)
         self._init_head(self.regressor_head)
 
         if self.uncertainty_estimation or self.precomputed_data:
             # If estimating uncertainty, we will output both mean and variance, so we want to
             # have a different head for outputting the variance (or log variance) to ensure it can
             # learn a different mapping if needed.
-            self.variance_head = nn.Linear(hidden_size, latent_dim)
+            self.variance_head = nn.Linear(hidden_size, self.latent_dim)
             self._init_head(self.variance_head)
 
     @staticmethod
@@ -280,7 +280,10 @@ def train_network(model, criterion, optimizer, train_loader, val_loader, num_epo
             optimizer.zero_grad()
             outputs = model(pp)
             if fine_tune:
-                outputs = autoencoder.decode(outputs)
+                if uncertainty or precomputed_data:
+                    outputs = autoencoder.decode(outputs[:, :model.latent_dim])
+                else:
+                    outputs = autoencoder.decode(outputs)
             if uncertainty or precomputed_data:
                 mean = outputs[:, :model.latent_dim]
                 log_var = outputs[:, model.latent_dim:]
@@ -313,7 +316,10 @@ def train_network(model, criterion, optimizer, train_loader, val_loader, num_epo
                 target = target.to(DEVICE)
                 outputs = model(pp)
                 if fine_tune:
-                    outputs = autoencoder.decode(outputs)
+                    if uncertainty or precomputed_data:
+                        outputs = autoencoder.decode(outputs[:, :model.latent_dim])
+                    else:
+                        outputs = autoencoder.decode(outputs)
                 if uncertainty or precomputed_data:
                     mean = outputs[:, :model.latent_dim]
                     log_var = outputs[:, model.latent_dim:]
@@ -377,7 +383,10 @@ def test_network(model, criterion, test_loader, uncertainty=False,
             target = target.to(DEVICE)
             outputs = model(pp)
             if fine_tune:
-                outputs = autoencoder.decode(outputs)
+                if uncertainty or precomputed_data:
+                    outputs = autoencoder.decode(outputs[:, :model.latent_dim])
+                else:
+                    outputs = autoencoder.decode(outputs)
             if uncertainty or precomputed_data:
                 mean = outputs[:, :model.latent_dim]
                 log_var = outputs[:, model.latent_dim:]
