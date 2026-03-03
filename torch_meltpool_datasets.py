@@ -400,6 +400,8 @@ class KMeansMultiShotMeltpoolDataset(Dataset):
         self.num_qubits = num_qubits
         self.num_clusters = num_clusters
         self.shot_values = [int(s) for s in shot_values]
+        self.min_shots = min(self.shot_values)
+        self.max_shots = max(self.shot_values)
         self.num_shot_values = len(self.shot_values)
         self.observables = get_observables(self.num_qubits)
         self.base_feature_dim = len(self.observables)
@@ -479,11 +481,11 @@ class KMeansMultiShotMeltpoolDataset(Dataset):
         pp_with_shots[:, :self.base_feature_dim] = self.precomputed_cluster_evs[
             shot_idx, cluster_indices, :
         ]
-        pp_with_shots[:, -1] = np.float32(1.0 / np.sqrt(num_shots))
 
-        # normalize the shot feature to be between -1 and 1 (assuming shots between 256 and 4096)
-        pp_with_shots[:, -1] = (pp_with_shots[:, -1] - np.float32(1.0 / np.sqrt(4096))) / (
-                np.float32(1.0 / np.sqrt(256)) - np.float32(1.0 / np.sqrt(4096)))
+        log_shots = np.log(num_shots)
+        scaled_shots = (log_shots - np.log(self.min_shots)) / (
+                    np.log(self.max_shots) - np.log(self.min_shots))
+        pp_with_shots[:, -1] = scaled_shots
 
         pp_tensor = torch.from_numpy(pp_with_shots)
         target = self._get_target(original_sample_idx)
