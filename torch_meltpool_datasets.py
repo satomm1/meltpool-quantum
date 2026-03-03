@@ -481,6 +481,10 @@ class KMeansMultiShotMeltpoolDataset(Dataset):
         ]
         pp_with_shots[:, -1] = np.float32(1.0 / np.sqrt(num_shots))
 
+        # normalize the shot feature to be between -1 and 1 (assuming shots between 256 and 4096)
+        pp_with_shots[:, -1] = (pp_with_shots[:, -1] - np.float32(1.0 / np.sqrt(4096))) / (
+                np.float32(1.0 / np.sqrt(256)) - np.float32(1.0 / np.sqrt(4096)))
+
         pp_tensor = torch.from_numpy(pp_with_shots)
         target = self._get_target(original_sample_idx)
         return pp_tensor, target
