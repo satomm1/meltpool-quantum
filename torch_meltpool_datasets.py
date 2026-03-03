@@ -4,6 +4,7 @@ from torchvision import transforms
 from PIL import Image
 import numpy as np
 import json
+from pathlib import Path
 
 import pickle
 import time
@@ -362,6 +363,141 @@ class KMeansMeltpoolDataset(Dataset):
         return image
 
 
+class KMeansMultiShotMeltpoolDataset(Dataset):
+    """
+    KMeans dataset that cycles through multiple shot values by expanding each original sample
+    across all provided shot values, using precomputed cluster expectation-value cache.
+
+    Dataset indexing layout:
+        idx = shot_idx * num_samples + original_sample_idx
+    """
+
+    def __init__(
+            self,
+            shot_values,
+            target_latent_vectors_location: str,
+            index_location: str,
+            cluster_map_location: str,
+            precomputed_cluster_ev_metadata_location: str,
+            precomputed_cluster_ev_data_location: str = None,
+            target_image: bool = False,
+            layer_img_num_file: str = None,
+            meltpool_dir: str = None,
+            prev_time_steps: int = 50,
+            num_qubits: int = 11,
+            num_clusters: int = 50000,
+    ):
+        if not shot_values:
+            raise ValueError("shot_values must contain at least one value.")
+        if prev_time_steps > 50 or prev_time_steps <= 0:
+            raise ValueError("prev_time_steps must be between 1 and 50")
+        if not precomputed_cluster_ev_metadata_location:
+            raise ValueError(
+                "precomputed_cluster_ev_metadata_location is required for KMeansMultiShotMeltpoolDataset."
+            )
+
+        self.prev_time_steps = prev_time_steps
+        self.num_qubits = num_qubits
+        self.num_clusters = num_clusters
+        self.shot_values = [int(s) for s in shot_values]
+        self.num_shot_values = len(self.shot_values)
+        self.observables = get_observables(self.num_qubits)
+        self.base_feature_dim = len(self.observables)
+        self.num_features = self.base_feature_dim + 1
+
+        with open(precomputed_cluster_ev_metadata_location, "r", encoding="utf-8") as f:
+            cache_metadata = json.load(f)
+        cache_shot_values = [int(s) for s in cache_metadata.get("shot_values", [])]
+        if cache_shot_values != self.shot_values:
+            raise ValueError(
+                "Shot values in precomputed cluster EV metadata do not match requested shot_values."
+            )
+        cache_data_path = precomputed_cluster_ev_data_location or cache_metadata.get(
+            "cluster_ev_data_path"
+        )
+        if not cache_data_path:
+            raise ValueError(
+                "precomputed_cluster_ev_data_location was not provided and metadata has no cluster_ev_data_path."
+            )
+        cache_shape = tuple(cache_metadata.get("shape", []))
+        expected_shape = (self.num_shot_values, self.num_clusters, self.base_feature_dim)
+        if cache_shape != expected_shape:
+            raise ValueError(
+                f"Precomputed cluster EV shape mismatch. Expected {expected_shape}, got {cache_shape}."
+            )
+        self.precomputed_cluster_evs = np.memmap(
+            cache_data_path,
+            dtype=np.float32,
+            mode="r",
+            shape=expected_shape,
+        )
+
+        self.target_image = target_image
+        self.layer_img_num_map = None
+        self.meltpool_dir = meltpool_dir
+        self.image_transform = None
+        if self.target_image:
+            if layer_img_num_file is None or meltpool_dir is None:
+                raise ValueError("layer_img_num_file must be provided if target_image is True")
+            with open(layer_img_num_file, "rb") as f:
+                self.layer_img_num_map = pickle.load(f)
+            self.image_transform = transforms.Compose([
+                transforms.Resize((128, 128)),
+                transforms.ToTensor()
+            ])
+
+        with open(index_location, "rb") as f:
+            self.index_map = pickle.load(f)
+        self.num_samples = len(self.index_map)
+        self.num_expanded_samples = self.num_samples * self.num_shot_values
+
+        cluster_map_dtype = np.uint16 if self.num_clusters <= np.iinfo(np.uint16).max else np.uint32
+        self.cluster_map = np.memmap(
+            cluster_map_location,
+            dtype=cluster_map_dtype,
+            mode='r',
+            shape=(self.num_samples * 50,),
+        )
+        self.target_latent_vectors = torch.load(target_latent_vectors_location, map_location="cpu")
+
+    def __len__(self):
+        return self.num_expanded_samples
+
+    def __getitem__(self, idx):
+        if idx < 0 or idx >= self.num_expanded_samples:
+            raise IndexError(
+                f"Index {idx} out of range for dataset of size {self.num_expanded_samples}.")
+
+        shot_idx = idx // self.num_samples
+        original_sample_idx = idx % self.num_samples
+        num_shots = self.shot_values[shot_idx]
+
+        cluster_indices = self.cluster_map[
+            50 * (original_sample_idx + 1) - self.prev_time_steps:50 * (original_sample_idx + 1)
+        ]
+        pp_with_shots = np.empty((self.prev_time_steps, self.num_features), dtype=np.float32)
+        pp_with_shots[:, :self.base_feature_dim] = self.precomputed_cluster_evs[
+            shot_idx, cluster_indices, :
+        ]
+        pp_with_shots[:, -1] = np.float32(1.0 / np.sqrt(num_shots))
+
+        pp_tensor = torch.from_numpy(pp_with_shots)
+        target = self._get_target(original_sample_idx)
+        return pp_tensor, target
+
+    def _get_target(self, idx):
+        if self.target_image:
+            return self._get_image_from_idx(idx)
+        return self.target_latent_vectors[idx]
+
+    def _get_image_from_idx(self, idx: int):
+        layer_num, img_num = self.layer_img_num_map[idx]
+        img_path = self.meltpool_dir + f"/Processed_L{layer_num:04d}/frame{img_num + 1:05d}.png"
+        image = Image.open(img_path)
+        image = self.image_transform(image)
+        return image
+
+
 class KMeansPrecomputedDataset(Dataset):
     """
     Dataset for precomputed expectation-value features produced by
@@ -537,15 +673,15 @@ class MeltpoolDatasetSampled(Dataset):
 if __name__ == "__main__":
 
     # Test the k-manes dataset
-    dataset = KMeansMeltpoolDataset(
-        encoded_clusters_location="process_parameters/kmeans/encoded_50000clusters_mb_iso10_1blocks_sampled.mmap",
-        target_latent_vectors_location="process_parameters/test_latent_vectors.pt",
-        index_location="process_parameters/test_data_index_map.pkl",
-        cluster_map_location="process_parameters/kmeans/test_50000cluster_mapping.npy",
-        sampled=True,
-        min_shots=1024,
-        max_shots=2048
-    )
+    # dataset = KMeansMeltpoolDataset(
+    #     encoded_clusters_location="process_parameters/kmeans/encoded_50000clusters_mb_iso10_1blocks_sampled.mmap",
+    #     target_latent_vectors_location="process_parameters/test_latent_vectors.pt",
+    #     index_location="process_parameters/test_data_index_map.pkl",
+    #     cluster_map_location="process_parameters/kmeans/test_50000cluster_mapping.npy",
+    #     sampled=True,
+    #     min_shots=1024,
+    #     max_shots=2048
+    # )
 
     # loader = DataLoader(dataset, batch_size=64, shuffle=False)
     # prev_t = time.time()
@@ -565,18 +701,27 @@ if __name__ == "__main__":
     #     # print(f"Number of shots used in encoding: {num_shots}")
     #     print()
 
-    test_precomputed_dataset = KMeansPrecomputedDataset(
-        metadata_location="./process_parameters/sampled_data"
-                          "/test_precomputed_sampled_50000clusters_5shots_1024-4096_metadata.json",
-        target_latent_vectors_location="./process_parameters/test_latent_vectors.pt",
-        expanded_index_location="./process_parameters/sampled_data"
-                                "/test_precomputed_sampled_50000clusters_5shots_1024-4096_expanded_index.mmap",
-        data_location="./process_parameters/sampled_data"
-                      "/test_precomputed_sampled_50000clusters_5shots_1024-4096_data.mmap"
-    )
-    print(f"Dataset size: {len(test_precomputed_dataset)}")
+    # test_precomputed_dataset = KMeansPrecomputedDataset(
+    #     metadata_location="./process_parameters/sampled_data"
+    #                       "/test_precomputed_sampled_50000clusters_5shots_1024-4096_metadata.json",
+    #     target_latent_vectors_location="./process_parameters/test_latent_vectors.pt",
+    #     expanded_index_location="./process_parameters/sampled_data"
+    #                             "/test_precomputed_sampled_50000clusters_5shots_1024-4096_expanded_index.mmap",
+    #     data_location="./process_parameters/sampled_data"
+    #                   "/test_precomputed_sampled_50000clusters_5shots_1024-4096_data.mmap"
+    # )
+    # print(f"Dataset size: {len(test_precomputed_dataset)}")
 
-    dataset_iter = iter(test_precomputed_dataset)
+    dataset = KMeansMultiShotMeltpoolDataset(
+        shot_values=[256, 512, 1024, 2048, 4096],
+        target_latent_vectors_location="./process_parameters/test_latent_vectors.pt",
+        index_location="process_parameters/test_data_index_map.pkl",
+        cluster_map_location="process_parameters/kmeans/test_50000cluster_mapping.npy",
+        precomputed_cluster_ev_metadata_location="process_parameters/kmeans/multishot_cluster_ev_cache_metadata.json",
+        precomputed_cluster_ev_data_location="process_parameters/kmeans/multishot_cluster_ev_cache_data.mmap",
+    )
+
+    dataset_iter = iter(dataset)
 
     for i in range(5):
         pp_i, target_i = next(dataset_iter)
