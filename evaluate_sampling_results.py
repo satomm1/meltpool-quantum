@@ -48,9 +48,15 @@ def evaluate_sampling_results(model, dataloader):
             var = torch.exp(log_var)
             std = torch.sqrt(var).mean(dim=1).cpu().numpy()
 
-            # The last feature is 1/sqrt(shots), so invert it back to shots.
-            num_shots = pp[:, 0, -1]
-            num_shots = torch.round(1.0 / (num_shots ** 2)).long().cpu().numpy()
+            # The last feature is log(num_shots) and then normalized between [0,1],
+            # Now we unnormalize it back to the original shot counts, then invert to get the number of shots.
+            norm_num_shots = pp[:, 0, -1]
+            log_num_shots = norm_num_shots * (torch.log(
+                torch.tensor(max(args.shot_values), dtype=torch.float32)) - torch.log(
+                torch.tensor(min(args.shot_values), dtype=torch.float32))) + torch.log(
+                torch.tensor(min(args.shot_values), dtype=torch.float32))
+            num_shots = torch.exp(log_num_shots).cpu().numpy()
+            num_shots = np.round(num_shots).astype(int)  # Round to nearest integer
 
             for shots_i, mse_i, std_i in zip(num_shots, mse, std):
                 shots_i = int(shots_i)
