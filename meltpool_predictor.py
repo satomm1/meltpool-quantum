@@ -199,7 +199,9 @@ def train_network(model, criterion, optimizer, train_loader, val_loader, num_epo
                   uncertainty=False,
                   fine_tune=False,
                   autoencoder=None,
-                  precomputed_data=False):
+                  precomputed_data=False,
+                  save_every_steps=0,
+                  interim_model_path=None):
     """
     Args:
     model: the neural network model to train
@@ -218,6 +220,8 @@ def train_network(model, criterion, optimizer, train_loader, val_loader, num_epo
     autoencoder: the pre-trained autoencoder whose decoder will be used to compute the loss
                         in image space during fine-tuning
     precomputed_data: if data is using precomputed sampling data
+    save_every_steps: if > 0, save interim model every N train batches
+    interim_model_path: file path for interim model snapshots (overwritten each interval)
     """
 
     # Initialize TensorBoard writer
@@ -253,6 +257,13 @@ def train_network(model, criterion, optimizer, train_loader, val_loader, num_epo
         except Exception as e:
             print("\033[91mError loading checkpoint:", e)
             print("Starting training from scratch.\033[0m")
+
+    if save_every_steps < 0:
+        raise ValueError("save_every_steps must be >= 0.")
+    if interim_model_path is None and save_every_steps > 0:
+        interim_model_path = best_model_path.replace(".pth", "_interim.pth")
+
+    global_step = 0
 
     # Main Training Loop
     for epoch in range(start_epoch, num_epochs):
@@ -305,6 +316,16 @@ def train_network(model, criterion, optimizer, train_loader, val_loader, num_epo
             loss.backward()
             optimizer.step()
             train_loss += loss.item()
+            global_step += 1
+
+            if save_every_steps > 0 and (global_step % save_every_steps == 0):
+                save_model(model, interim_model_path)
+                if fine_tune:
+                    save_model(
+                        autoencoder,
+                        interim_model_path.replace(".pth", "_autoencoder.pth")
+                    )
+                print(f"Interim model snapshot saved at step {global_step}: {interim_model_path}")
 
         # Validation Phase
         model.eval()
@@ -923,6 +944,18 @@ if __name__ == "__main__":
         action='store_true',
         help='Disable pinned host memory in DataLoader.',
     )
+    parser.add_argument(
+        '--save-every-steps',
+        type=int,
+        default=0,
+        help='If > 0, save interim model every N training batches.',
+    )
+    parser.add_argument(
+        '--interim-model-path',
+        type=str,
+        default=None,
+        help='Path for interim model snapshots (overwritten each interval).',
+    )
     parser.add_argument('--fine_tune', action='store_true',
                         help='If set, fine-tune the model end-to-end with the pre-trained decoder using image reconstruction loss instead of latent vector loss')
     args = parser.parse_args()
@@ -1088,7 +1121,9 @@ if __name__ == "__main__":
             uncertainty=uncertainty,
             fine_tune=fine_tune_network,
             autoencoder=autoencoder,
-            precomputed_data=args.precomputed
+            precomputed_data=args.precomputed,
+            save_every_steps=args.save_every_steps,
+            interim_model_path=args.interim_model_path,
         )
 
     # ------------------------ Testing ------------------------ #
