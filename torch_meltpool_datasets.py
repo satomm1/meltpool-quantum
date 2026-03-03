@@ -592,10 +592,14 @@ class KMeansStochasticShotMeltpoolDataset(Dataset):
         return self.num_expanded_samples
 
     @staticmethod
-    def _gather_encoded_clusters(encoded_clusters, cluster_indices):
+    def _gather_unique_encoded_clusters(encoded_clusters, cluster_indices):
+        """
+        Gather unique cluster rows and return inverse map so repeated cluster IDs share the same
+        sampled expectation values within one sample.
+        """
         unique_indices, inverse = np.unique(cluster_indices, return_inverse=True)
         unique_encoded = encoded_clusters[unique_indices]
-        return unique_encoded[inverse]
+        return unique_encoded, inverse
 
     def _get_rng(self):
         worker_info = get_worker_info()
@@ -620,15 +624,17 @@ class KMeansStochasticShotMeltpoolDataset(Dataset):
         cluster_indices = self.cluster_map[
             50 * (original_sample_idx + 1) - self.prev_time_steps:50 * (original_sample_idx + 1)
         ]
-        counts = self._gather_encoded_clusters(self.encoded_clusters, cluster_indices)
+        unique_counts, inverse = self._gather_unique_encoded_clusters(self.encoded_clusters,
+                                                                      cluster_indices)
 
         # compute_all_expectation_values uses precomputed eigenvectors + matrix multiplications.
-        pp = compute_all_expectation_values(
-            counts,
+        unique_pp = compute_all_expectation_values(
+            unique_counts,
             self.observables,
             num_shots,
             rng=self._get_rng(),
         ).astype(np.float32, copy=False)
+        pp = unique_pp[inverse]
 
         pp_with_shots = np.empty((self.prev_time_steps, self.num_features), dtype=np.float32)
         pp_with_shots[:, :self.base_feature_dim] = pp
