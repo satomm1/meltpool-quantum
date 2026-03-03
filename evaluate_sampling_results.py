@@ -1,11 +1,12 @@
 import torch
 from torch.utils.data import DataLoader
+import argparse
 
 import numpy as np
 import matplotlib.pyplot as plt
 import tqdm
 
-from torch_meltpool_datasets import KMeansPrecomputedDataset
+from torch_meltpool_datasets import KMeansMultiShotMeltpoolDataset
 from meltpool_predictor import MeltpoolLSTM
 from utils import load_model
 
@@ -87,24 +88,79 @@ def evaluate_sampling_results(model, dataloader):
     plt.show()
 
 
+def _build_arg_parser():
+    parser = argparse.ArgumentParser(
+        description="Evaluate fixed-shot KMeans multi-shot model performance by shot count."
+    )
+    parser.add_argument(
+        "--model-path",
+        type=str,
+        default="./models/lstm_quantum_kmeans_50000_4layers256_0.001_1blocks_sampled_shotcycle5_best.pth",
+    )
+    parser.add_argument(
+        "--multishot-ev-metadata-location",
+        type=str,
+        required=True,
+        help="Path to precomputed multi-shot cluster EV metadata JSON.",
+    )
+    parser.add_argument(
+        "--multishot-ev-data-location",
+        type=str,
+        default=None,
+        help="Optional override path to the precomputed EV data memmap.",
+    )
+    parser.add_argument("--shot-values", type=int, nargs="+", required=True)
+    parser.add_argument(
+        "--target-latent-vectors-location",
+        type=str,
+        default="./process_parameters/test_latent_vectors.pt",
+    )
+    parser.add_argument(
+        "--index-location",
+        type=str,
+        default="./process_parameters/test_data_index_map.pkl",
+    )
+    parser.add_argument(
+        "--cluster-map-location",
+        type=str,
+        default="./process_parameters/kmeans/test_50000cluster_mapping.npy",
+    )
+    parser.add_argument("--num-clusters", type=int, default=50000)
+    parser.add_argument("--num-qubits", type=int, default=11)
+    parser.add_argument("--prev-time-steps", type=int, default=50)
+    parser.add_argument("--batch-size", type=int, default=32)
+    parser.add_argument("--hidden-size", type=int, default=256)
+    parser.add_argument("--num-layers", type=int, default=4)
+    parser.add_argument("--latent-dim", type=int, default=LATENT_DIM)
+    return parser
+
+
 if __name__ == '__main__':
-    # Load the model and dataloader
-    model = MeltpoolLSTM(num_parameters=34, latent_vec_dim=512, hidden_size=256, num_layers=4,
-                         uncertainty_estimation=False, precomputed_data=True)
-    load_model(model, "./models/lstm_quantum_4layers256_0.001_1blocks_precomputed_sampled_best.pth")
+    args = _build_arg_parser().parse_args()
+
+    # 3 * (10 pp + 1) + 1 shot feature = 34
+    model = MeltpoolLSTM(
+        num_parameters=34,
+        latent_vec_dim=args.latent_dim,
+        hidden_size=args.hidden_size,
+        num_layers=args.num_layers,
+        uncertainty_estimation=True,
+        precomputed_data=False,
+    )
+    load_model(model, args.model_path)
     model.to(DEVICE)
 
-    dataset = KMeansPrecomputedDataset(
-        metadata_location="./process_parameters/sampled_data"
-                          "/test_precomputed_sampled_50000clusters_5shots_256-4096_metadata.json",
-        target_latent_vectors_location="./process_parameters/test_latent_vectors.pt",
-        expanded_index_location="./process_parameters/sampled_data"
-                                "/test_precomputed_sampled_50000clusters_5shots_256-4096_expanded_index.mmap",
-        data_location="./process_parameters/sampled_data"
-                      "/test_precomputed_sampled_50000clusters_5shots_256-4096_data"
-                      ".mmap"
+    dataset = KMeansMultiShotMeltpoolDataset(
+        shot_values=args.shot_values,
+        target_latent_vectors_location=args.target_latent_vectors_location,
+        index_location=args.index_location,
+        cluster_map_location=args.cluster_map_location,
+        precomputed_cluster_ev_metadata_location=args.multishot_ev_metadata_location,
+        precomputed_cluster_ev_data_location=args.multishot_ev_data_location,
+        prev_time_steps=args.prev_time_steps,
+        num_qubits=args.num_qubits,
+        num_clusters=args.num_clusters,
     )
-    dataloader = DataLoader(dataset, batch_size=32, shuffle=False)
+    dataloader = DataLoader(dataset, batch_size=args.batch_size, shuffle=False)
 
-    # Evaluate the sampling results
     evaluate_sampling_results(model, dataloader)
