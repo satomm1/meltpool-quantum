@@ -2,7 +2,6 @@ import torch
 import torch.nn as nn
 
 from qiskit.quantum_info import SparsePauliOp
-from scipy.stats import multivariate_hypergeom
 
 import numpy as np
 from functools import lru_cache
@@ -199,11 +198,33 @@ def _sample_counts_without_replacement(counts: np.ndarray, num_shots: int,
         )
     if num_shots == total_counts:
         return counts.astype(np.int64, copy=True)
-    return multivariate_hypergeom.rvs(
-        counts.astype(np.int64, copy=False),
-        n=num_shots,
-        random_state=rng,
-    )
+
+    # Robust path for older NumPy/SciPy stacks:
+    # sample only over nonzero categories using sequential hypergeometric draws.
+    # This avoids edge cases in older multivariate_hypergeom implementations.
+    counts_i64 = counts.astype(np.int64, copy=False)
+    nonzero_idx = np.flatnonzero(counts_i64)
+
+    sampled = np.zeros_like(counts_i64, dtype=np.int64)
+    if nonzero_idx.size == 1:
+        sampled[nonzero_idx[0]] = int(num_shots)
+        return sampled
+
+    nz_counts = counts_i64[nonzero_idx]
+    remaining_total = int(nz_counts.sum())
+    remaining_draws = int(num_shots)
+
+    # Sequentially allocate draws; final category gets remainder exactly.
+    for i in range(nz_counts.size - 1):
+        ngood = int(nz_counts[i])
+        nbad = int(remaining_total - ngood)
+        draw_i = int(rng.hypergeometric(ngood, nbad, remaining_draws))
+        sampled[nonzero_idx[i]] = draw_i
+        remaining_total -= ngood
+        remaining_draws -= draw_i
+
+    sampled[nonzero_idx[-1]] = remaining_draws
+    return sampled
 
 
 def compute_all_expectation_values(measurement_counts, observables, num_shots, rng=None):
