@@ -11,7 +11,8 @@ import argparse
 from autoencoder import ConvAutoencoder
 from torch_meltpool_datasets import (MeltpoolDataset, KMeansMeltpoolDataset,
                                      MeltpoolDatasetSampled, KMeansPrecomputedDataset,
-                                     KMeansMultiShotMeltpoolDataset)
+                                     KMeansMultiShotMeltpoolDataset,
+                                     KMeansStochasticShotMeltpoolDataset)
 from utils import save_model, load_model
 
 # device
@@ -491,7 +492,9 @@ def evaluate_uncertainty_results(model, autoencoder, dataloader):
 def get_datasets(dataset_type, nn_type, kmeans=False, num_clusters=10000, num_blocks=1,
                  minibatch=False, uncertainty=False, fine_tune=False, prev_t=50,
                  precomputed=False, shot_values=None, multishot_ev_metadata_location=None,
-                 multishot_ev_data_location=None):
+                 multishot_ev_data_location=None, stochastic_resample=False,
+                 stochastic_base_counts_location=None, stochastic_base_shots=4096,
+                 stochastic_random_seed=42):
     if uncertainty:
         MeltpoolDatasetClass = MeltpoolDatasetSampled
     else:
@@ -502,43 +505,83 @@ def get_datasets(dataset_type, nn_type, kmeans=False, num_clusters=10000, num_bl
             # Create datasets and dataloaders
             if kmeans:
                 if uncertainty and shot_values:
-                    if multishot_ev_metadata_location is None:
-                        raise ValueError(
-                            "Shot-cycling KMeans dataset now requires precomputed EV cache metadata. "
-                            "Provide --multishot-ev-metadata-location."
+                    if stochastic_resample:
+                        base_counts_location = stochastic_base_counts_location or (
+                            f"process_parameters/kmeans/encoded_{num_clusters}clusters"
+                            f"{'_mb' if minibatch else ''}_iso10_{num_blocks}blocks_sampled_"
+                            f"{int(stochastic_base_shots)}shots.mmap"
                         )
+                        common_stochastic_kwargs = dict(
+                            encoded_clusters_location=base_counts_location,
+                            full_shots=int(stochastic_base_shots),
+                            shot_values=shot_values,
+                            target_image=fine_tune,
+                            meltpool_dir="../processed_images",
+                            prev_time_steps=prev_t,
+                            num_qubits=11,
+                            num_clusters=num_clusters,
+                            random_seed=int(stochastic_random_seed),
+                        )
+                        train_dataset = KMeansStochasticShotMeltpoolDataset(
+                            target_latent_vectors_location="process_parameters/train_latent_vectors.pt",
+                            index_location="process_parameters/train_data_index_map.pkl",
+                            cluster_map_location=f"process_parameters/kmeans/train_{num_clusters}cluster_mapping.npy",
+                            layer_img_num_file="./process_parameters/train_layer_img_map_subsetiso10.pkl",
+                            **common_stochastic_kwargs,
+                        )
+                        val_dataset = KMeansStochasticShotMeltpoolDataset(
+                            target_latent_vectors_location="process_parameters/val_latent_vectors.pt",
+                            index_location="process_parameters/val_data_index_map.pkl",
+                            cluster_map_location=f"process_parameters/kmeans/val_{num_clusters}cluster_mapping.npy",
+                            layer_img_num_file="./process_parameters/val_layer_img_map_subsetiso10.pkl",
+                            **common_stochastic_kwargs,
+                        )
+                        test_dataset = KMeansStochasticShotMeltpoolDataset(
+                            target_latent_vectors_location="process_parameters/test_latent_vectors.pt",
+                            index_location="process_parameters/test_data_index_map.pkl",
+                            cluster_map_location=f"process_parameters/kmeans/test_{num_clusters}cluster_mapping.npy",
+                            layer_img_num_file="./process_parameters/test_layer_img_map_subsetiso10.pkl",
+                            **common_stochastic_kwargs,
+                        )
+                    else:
+                        if multishot_ev_metadata_location is None:
+                            raise ValueError(
+                                "Shot-cycling KMeans dataset requires precomputed EV cache metadata. "
+                                "Provide --multishot-ev-metadata-location, or enable "
+                                "--stochastic-shot-resample."
+                            )
 
-                    common_multishot_kwargs = dict(
-                        shot_values=shot_values,
-                        precomputed_cluster_ev_metadata_location=multishot_ev_metadata_location,
-                        precomputed_cluster_ev_data_location=multishot_ev_data_location,
-                        target_image=fine_tune,
-                        meltpool_dir="../processed_images",
-                        prev_time_steps=prev_t,
-                        num_qubits=11,
-                        num_clusters=num_clusters,
-                    )
-                    train_dataset = KMeansMultiShotMeltpoolDataset(
-                        target_latent_vectors_location="process_parameters/train_latent_vectors.pt",
-                        index_location="process_parameters/train_data_index_map.pkl",
-                        cluster_map_location=f"process_parameters/kmeans/train_{num_clusters}cluster_mapping.npy",
-                        layer_img_num_file="./process_parameters/train_layer_img_map_subsetiso10.pkl",
-                        **common_multishot_kwargs,
-                    )
-                    val_dataset = KMeansMultiShotMeltpoolDataset(
-                        target_latent_vectors_location="process_parameters/val_latent_vectors.pt",
-                        index_location="process_parameters/val_data_index_map.pkl",
-                        cluster_map_location=f"process_parameters/kmeans/val_{num_clusters}cluster_mapping.npy",
-                        layer_img_num_file="./process_parameters/val_layer_img_map_subsetiso10.pkl",
-                        **common_multishot_kwargs,
-                    )
-                    test_dataset = KMeansMultiShotMeltpoolDataset(
-                        target_latent_vectors_location="process_parameters/test_latent_vectors.pt",
-                        index_location="process_parameters/test_data_index_map.pkl",
-                        cluster_map_location=f"process_parameters/kmeans/test_{num_clusters}cluster_mapping.npy",
-                        layer_img_num_file="./process_parameters/test_layer_img_map_subsetiso10.pkl",
-                        **common_multishot_kwargs,
-                    )
+                        common_multishot_kwargs = dict(
+                            shot_values=shot_values,
+                            precomputed_cluster_ev_metadata_location=multishot_ev_metadata_location,
+                            precomputed_cluster_ev_data_location=multishot_ev_data_location,
+                            target_image=fine_tune,
+                            meltpool_dir="../processed_images",
+                            prev_time_steps=prev_t,
+                            num_qubits=11,
+                            num_clusters=num_clusters,
+                        )
+                        train_dataset = KMeansMultiShotMeltpoolDataset(
+                            target_latent_vectors_location="process_parameters/train_latent_vectors.pt",
+                            index_location="process_parameters/train_data_index_map.pkl",
+                            cluster_map_location=f"process_parameters/kmeans/train_{num_clusters}cluster_mapping.npy",
+                            layer_img_num_file="./process_parameters/train_layer_img_map_subsetiso10.pkl",
+                            **common_multishot_kwargs,
+                        )
+                        val_dataset = KMeansMultiShotMeltpoolDataset(
+                            target_latent_vectors_location="process_parameters/val_latent_vectors.pt",
+                            index_location="process_parameters/val_data_index_map.pkl",
+                            cluster_map_location=f"process_parameters/kmeans/val_{num_clusters}cluster_mapping.npy",
+                            layer_img_num_file="./process_parameters/val_layer_img_map_subsetiso10.pkl",
+                            **common_multishot_kwargs,
+                        )
+                        test_dataset = KMeansMultiShotMeltpoolDataset(
+                            target_latent_vectors_location="process_parameters/test_latent_vectors.pt",
+                            index_location="process_parameters/test_data_index_map.pkl",
+                            cluster_map_location=f"process_parameters/kmeans/test_{num_clusters}cluster_mapping.npy",
+                            layer_img_num_file="./process_parameters/test_layer_img_map_subsetiso10.pkl",
+                            **common_multishot_kwargs,
+                        )
                 else:
                     train_dataset = KMeansMeltpoolDataset(
                         encoded_clusters_location=f"process_parameters/kmeans/encoded"
@@ -775,6 +818,21 @@ def get_model(nn_type, num_parameters, latent_dim, hidden_size, num_layers, drop
     return model, autoencoder
 
 
+def build_dataloader(dataset, batch_size, shuffle, num_workers=0, pin_memory=True,
+                     prefetch_factor=2):
+    loader_kwargs = {
+        "dataset": dataset,
+        "batch_size": batch_size,
+        "shuffle": shuffle,
+        "num_workers": num_workers,
+        "pin_memory": pin_memory and torch.cuda.is_available(),
+    }
+    if num_workers > 0:
+        loader_kwargs["persistent_workers"] = True
+        loader_kwargs["prefetch_factor"] = prefetch_factor
+    return DataLoader(**loader_kwargs)
+
+
 if __name__ == "__main__":
 
     # Use argparse for choosing classical or quantum
@@ -822,6 +880,49 @@ if __name__ == "__main__":
         default=None,
         help='Optional memmap path for precomputed multi-shot cluster expectation cache.',
     )
+    parser.add_argument(
+        '--stochastic-shot-resample',
+        action='store_true',
+        help=(
+            "Use stochastic shot resampling from a single high-shot counts file at runtime "
+            "for shot-cycling KMeans datasets."
+        ),
+    )
+    parser.add_argument(
+        '--stochastic-base-shots',
+        type=int,
+        default=4096,
+        help='Base shot count available in the sampled encoded cluster counts file.',
+    )
+    parser.add_argument(
+        '--stochastic-base-counts-location',
+        type=str,
+        default=None,
+        help='Optional explicit path to the base sampled encoded cluster counts memmap.',
+    )
+    parser.add_argument(
+        '--stochastic-random-seed',
+        type=int,
+        default=42,
+        help='Base random seed for per-worker stochastic resampling.',
+    )
+    parser.add_argument(
+        '--num-workers',
+        type=int,
+        default=4,
+        help='Number of DataLoader worker processes for async loading.',
+    )
+    parser.add_argument(
+        '--prefetch-factor',
+        type=int,
+        default=2,
+        help='Number of prefetched batches per worker when num_workers > 0.',
+    )
+    parser.add_argument(
+        '--no-pin-memory',
+        action='store_true',
+        help='Disable pinned host memory in DataLoader.',
+    )
     parser.add_argument('--fine_tune', action='store_true',
                         help='If set, fine-tune the model end-to-end with the pre-trained decoder using image reconstruction loss instead of latent vector loss')
     args = parser.parse_args()
@@ -835,11 +936,22 @@ if __name__ == "__main__":
             raise ValueError("All --shot-values must be positive integers.")
         if len(set(args.shot_values)) != len(args.shot_values):
             raise ValueError("--shot-values must not contain duplicates.")
-        if args.multishot_ev_metadata_location is None:
+        if (args.multishot_ev_metadata_location is None) and (not args.stochastic_shot_resample):
             raise ValueError(
-                "--shot-values now requires --multishot-ev-metadata-location "
-                "(precomputed cluster expectation cache metadata)."
+                "--shot-values requires either --multishot-ev-metadata-location "
+                "or --stochastic-shot-resample."
             )
+    if args.stochastic_shot_resample and args.multishot_ev_metadata_location is not None:
+        print(
+            "Warning: both --stochastic-shot-resample and --multishot-ev-metadata-location are set. "
+            "Using stochastic resampling path."
+        )
+    if args.stochastic_base_shots <= 0:
+        raise ValueError("--stochastic-base-shots must be > 0.")
+    if args.prefetch_factor <= 0:
+        raise ValueError("--prefetch-factor must be > 0.")
+    if args.num_workers < 0:
+        raise ValueError("--num-workers must be >= 0.")
 
     # Hyperparameters
     latent_dim = 512  # Dimension of the target latent vector
@@ -901,6 +1013,8 @@ if __name__ == "__main__":
         n_parameters += 1  # Account for shots feature when not using precomputed datasets
         if args.shot_values:
             name += f"_shotcycle{len(args.shot_values)}"
+            if args.stochastic_shot_resample:
+                name += f"_stochastic{int(args.stochastic_base_shots)}base"
 
     # Initialize model, loss function, and optimizer
     model, autoencoder = get_model(nn_type, n_parameters, latent_dim, hidden_size,
@@ -932,12 +1046,30 @@ if __name__ == "__main__":
         shot_values=args.shot_values,
         multishot_ev_metadata_location=args.multishot_ev_metadata_location,
         multishot_ev_data_location=args.multishot_ev_data_location,
+        stochastic_resample=args.stochastic_shot_resample,
+        stochastic_base_counts_location=args.stochastic_base_counts_location,
+        stochastic_base_shots=args.stochastic_base_shots,
+        stochastic_random_seed=args.stochastic_random_seed,
     )
 
     # ------------------------- Training ------------------------ #
     if not args.test_only:
-        train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
-        val_loader = DataLoader(val_dataset, batch_size=batch_size, shuffle=False)
+        train_loader = build_dataloader(
+            train_dataset,
+            batch_size=batch_size,
+            shuffle=True,
+            num_workers=args.num_workers,
+            pin_memory=not args.no_pin_memory,
+            prefetch_factor=args.prefetch_factor,
+        )
+        val_loader = build_dataloader(
+            val_dataset,
+            batch_size=batch_size,
+            shuffle=False,
+            num_workers=args.num_workers,
+            pin_memory=not args.no_pin_memory,
+            prefetch_factor=args.prefetch_factor,
+        )
 
         # Train the model
         optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate)
@@ -965,7 +1097,14 @@ if __name__ == "__main__":
     if fine_tune_network:
         load_model(autoencoder, best_model_path.replace('.pth', '_autoencoder.pth'))
     # Test the model
-    test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=False)
+    test_loader = build_dataloader(
+        test_dataset,
+        batch_size=batch_size,
+        shuffle=False,
+        num_workers=args.num_workers,
+        pin_memory=not args.no_pin_memory,
+        prefetch_factor=args.prefetch_factor,
+    )
     test_network(model, loss_function, test_loader, uncertainty=uncertainty,
                  fine_tune=fine_tune_network, autoencoder=autoencoder,
                  precomputed_data=args.precomputed)
