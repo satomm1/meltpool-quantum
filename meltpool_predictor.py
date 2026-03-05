@@ -201,7 +201,8 @@ def train_network(model, criterion, optimizer, train_loader, val_loader, num_epo
                   autoencoder=None,
                   precomputed_data=False,
                   save_every_steps=0,
-                  interim_model_path=None):
+                  interim_model_path=None,
+                  early_stop_patience=0):
     """
     Args:
     model: the neural network model to train
@@ -222,6 +223,8 @@ def train_network(model, criterion, optimizer, train_loader, val_loader, num_epo
     precomputed_data: if data is using precomputed sampling data
     save_every_steps: if > 0, save interim model every N train batches
     interim_model_path: file path for interim model snapshots (overwritten each interval)
+    early_stop_patience: if > 0, stop training when validation loss does not improve for
+                            this many consecutive epochs
     """
 
     # Initialize TensorBoard writer
@@ -264,6 +267,7 @@ def train_network(model, criterion, optimizer, train_loader, val_loader, num_epo
         interim_model_path = best_model_path.replace(".pth", "_interim.pth")
 
     global_step = 0
+    no_improve_epochs = 0
 
     # Main Training Loop
     for epoch in range(start_epoch, num_epochs):
@@ -385,10 +389,13 @@ def train_network(model, criterion, optimizer, train_loader, val_loader, num_epo
         # Save model if validation loss improved
         if avg_val_loss < best_val_loss:
             best_val_loss = avg_val_loss
+            no_improve_epochs = 0
             save_model(model, best_model_path)
             if fine_tune:
                 save_model(autoencoder, best_model_path.replace('.pth', '_autoencoder.pth'))
             print(f"Model saved with validation loss: {best_val_loss:.4f}")
+        else:
+            no_improve_epochs += 1
 
         # Save a checkpoint for resuming
         checkpoint = {
@@ -400,6 +407,13 @@ def train_network(model, criterion, optimizer, train_loader, val_loader, num_epo
         }
         torch.save(checkpoint, checkpoint_path)
         print(f"Checkpoint saved at epoch {epoch+1}.")
+
+        if early_stop_patience > 0 and no_improve_epochs >= early_stop_patience:
+            print(
+                f"Early stopping triggered after {no_improve_epochs} epochs without "
+                f"validation improvement."
+            )
+            break
 
     print("\n--- Training Complete ---")
     writer.close()

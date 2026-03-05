@@ -410,10 +410,14 @@ class KMeansMultiShotMeltpoolDataset(Dataset):
         with open(precomputed_cluster_ev_metadata_location, "r", encoding="utf-8") as f:
             cache_metadata = json.load(f)
         cache_shot_values = [int(s) for s in cache_metadata.get("shot_values", [])]
-        if cache_shot_values != self.shot_values:
+        cache_shot_to_idx = {int(s): i for i, s in enumerate(cache_shot_values)}
+        missing_shots = [s for s in self.shot_values if s not in cache_shot_to_idx]
+        if missing_shots:
             raise ValueError(
-                "Shot values in precomputed cluster EV metadata do not match requested shot_values."
+                "Requested shot_values are missing from precomputed cluster EV metadata: "
+                f"{missing_shots}. Available shots: {cache_shot_values}"
             )
+        self._cache_shot_indices = [cache_shot_to_idx[s] for s in self.shot_values]
         cache_data_path = precomputed_cluster_ev_data_location or cache_metadata.get(
             "cluster_ev_data_path"
         )
@@ -422,16 +426,16 @@ class KMeansMultiShotMeltpoolDataset(Dataset):
                 "precomputed_cluster_ev_data_location was not provided and metadata has no cluster_ev_data_path."
             )
         cache_shape = tuple(cache_metadata.get("shape", []))
-        expected_shape = (self.num_shot_values, self.num_clusters, self.base_feature_dim)
-        if cache_shape != expected_shape:
+        expected_cache_shape = (len(cache_shot_values), self.num_clusters, self.base_feature_dim)
+        if cache_shape != expected_cache_shape:
             raise ValueError(
-                f"Precomputed cluster EV shape mismatch. Expected {expected_shape}, got {cache_shape}."
+                f"Precomputed cluster EV shape mismatch. Expected {expected_cache_shape}, got {cache_shape}."
             )
         self.precomputed_cluster_evs = np.memmap(
             cache_data_path,
             dtype=np.float32,
             mode="r",
-            shape=expected_shape,
+            shape=expected_cache_shape,
         )
 
         self.target_image = target_image
@@ -478,8 +482,9 @@ class KMeansMultiShotMeltpoolDataset(Dataset):
             50 * (original_sample_idx + 1) - self.prev_time_steps:50 * (original_sample_idx + 1)
         ]
         pp_with_shots = np.empty((self.prev_time_steps, self.num_features), dtype=np.float32)
+        cache_shot_idx = self._cache_shot_indices[shot_idx]
         pp_with_shots[:, :self.base_feature_dim] = self.precomputed_cluster_evs[
-            shot_idx, cluster_indices, :
+            cache_shot_idx, cluster_indices, :
         ]
 
         log_shots = np.log(num_shots)
