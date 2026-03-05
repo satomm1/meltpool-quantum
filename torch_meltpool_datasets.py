@@ -400,8 +400,8 @@ class KMeansMultiShotMeltpoolDataset(Dataset):
         self.num_qubits = num_qubits
         self.num_clusters = num_clusters
         self.shot_values = [int(s) for s in shot_values]
-        self.min_shots = min(self.shot_values)
-        self.max_shots = max(self.shot_values)
+        self.min_shots = 256
+        self.max_shots = 4096
         self.num_shot_values = len(self.shot_values)
         self.observables = get_observables(self.num_qubits)
         self.base_feature_dim = len(self.observables)
