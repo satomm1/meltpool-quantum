@@ -146,6 +146,14 @@ def main():
             f"shots={shot_values} | epochs={num_epochs_stage} ==="
         )
 
+        # After stage 1, freeze sequence encoder and only train output heads.
+        if stage_idx == 2:
+            print("Freezing LSTM parameters after Stage 1. Training only output heads.")
+            for param in model.lstm.parameters():
+                param.requires_grad = False
+            trainable_params = [p for p in model.parameters() if p.requires_grad]
+            optimizer = torch.optim.Adam(trainable_params, lr=args.lr)
+
         train_dataset, val_dataset, _ = get_datasets(
             dataset_type=args.dataset,
             nn_type=args.nn_type,
