@@ -380,6 +380,7 @@ class KMeansMultiShotMeltpoolDataset(Dataset):
             cluster_map_location: str,
             precomputed_cluster_ev_metadata_location: str,
             precomputed_cluster_ev_data_location: str = None,
+            include_shot_feature: bool = True,
             target_image: bool = False,
             layer_img_num_file: str = None,
             meltpool_dir: str = None,
@@ -400,12 +401,13 @@ class KMeansMultiShotMeltpoolDataset(Dataset):
         self.num_qubits = num_qubits
         self.num_clusters = num_clusters
         self.shot_values = [int(s) for s in shot_values]
-        self.min_shots = 256
+        self.min_shots = 16
         self.max_shots = 4096
+        self.include_shot_feature = bool(include_shot_feature)
         self.num_shot_values = len(self.shot_values)
         self.observables = get_observables(self.num_qubits)
         self.base_feature_dim = len(self.observables)
-        self.num_features = self.base_feature_dim + 1
+        self.num_features = self.base_feature_dim + (1 if self.include_shot_feature else 0)
 
         with open(precomputed_cluster_ev_metadata_location, "r", encoding="utf-8") as f:
             cache_metadata = json.load(f)
@@ -481,18 +483,19 @@ class KMeansMultiShotMeltpoolDataset(Dataset):
         cluster_indices = self.cluster_map[
             50 * (original_sample_idx + 1) - self.prev_time_steps:50 * (original_sample_idx + 1)
         ]
-        pp_with_shots = np.empty((self.prev_time_steps, self.num_features), dtype=np.float32)
+        pp = np.empty((self.prev_time_steps, self.num_features), dtype=np.float32)
         cache_shot_idx = self._cache_shot_indices[shot_idx]
-        pp_with_shots[:, :self.base_feature_dim] = self.precomputed_cluster_evs[
+        pp[:, :self.base_feature_dim] = self.precomputed_cluster_evs[
             cache_shot_idx, cluster_indices, :
         ]
 
-        log_shots = np.log(num_shots)
-        scaled_shots = (log_shots - np.log(self.min_shots)) / (
+        if self.include_shot_feature:
+            log_shots = np.log(num_shots)
+            scaled_shots = (log_shots - np.log(self.min_shots)) / (
                     np.log(self.max_shots) - np.log(self.min_shots))
-        pp_with_shots[:, -1] = scaled_shots
+            pp[:, -1] = scaled_shots
 
-        pp_tensor = torch.from_numpy(pp_with_shots)
+        pp_tensor = torch.from_numpy(pp)
         target = self._get_target(original_sample_idx)
         return pp_tensor, target
 
