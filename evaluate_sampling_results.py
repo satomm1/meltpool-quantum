@@ -5,8 +5,10 @@ import argparse
 import numpy as np
 import matplotlib.pyplot as plt
 import tqdm
+import os
 
-from torch_meltpool_datasets import KMeansMultiShotMeltpoolDataset
+from torch_meltpool_datasets import KMeansMultiShotMeltpoolDataset, \
+    KMeansStochasticShotMeltpoolDataset
 from meltpool_predictor import MeltpoolLSTM
 from utils import load_model
 
@@ -14,7 +16,7 @@ DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 LATENT_DIM = 512  # Must match the latent_vec_dim used during training
 
 
-def evaluate_sampling_results(model, dataloader):
+def evaluate_sampling_results(model, dataloader, name):
     """
     This function evaluates the sampling results of the model on the given dataloader. Specifically,
     it computes the MSE error between predicted and true values and the predicted standard
@@ -93,6 +95,9 @@ def evaluate_sampling_results(model, dataloader):
     plt.tight_layout()
     plt.show()
 
+    os.makedirs("evaluation_results", exist_ok=True)
+    fig.savefig(f"evaluation_results/{name}.png")
+
 
 def _build_arg_parser():
     parser = argparse.ArgumentParser(
@@ -101,7 +106,7 @@ def _build_arg_parser():
     parser.add_argument(
         "--model-path",
         type=str,
-        default="./models/lstm_quantum_kmeans_50000_4layers256_0.001_1blocks_sampled_shotcycle5_best.pth",
+        default="./models/lstm_quantum_kmeans_curriculum_shots_frozen_best.pth",
     )
     parser.add_argument(
         "--multishot-ev-metadata-location",
@@ -167,6 +172,21 @@ if __name__ == '__main__':
         num_qubits=args.num_qubits,
         num_clusters=args.num_clusters,
     )
-    dataloader = DataLoader(dataset, batch_size=args.batch_size, shuffle=False)
 
-    evaluate_sampling_results(model, dataloader)
+    # dataset = KMeansStochasticShotMeltpoolDataset(
+    #     target_latent_vectors_location="process_parameters/test_latent_vectors.pt",
+    #     index_location="process_parameters/test_data_index_map.pkl",
+    #     cluster_map_location=f"process_parameters/kmeans/test_{args.num_clusters}cluster_mapping.npy",
+    #     layer_img_num_file="./process_parameters/test_layer_img_map_subsetiso10.pkl",
+    #     encoded_clusters_location="process_parameters/kmeans/encoded_50000clusters_mb_iso10_1blocks_sampled_4096shots.mmap",
+    #     full_shots=int(4096),
+    #     shot_values=args.shot_values,
+    #     meltpool_dir="../processed_images",
+    #     prev_time_steps=args.prev_time_steps,
+    #     num_qubits=11,
+    #     num_clusters=args.num_clusters
+    # )
+
+    dataloader = DataLoader(dataset, batch_size=args.batch_size, shuffle=True)
+
+    evaluate_sampling_results(model, dataloader, args.model_path)
