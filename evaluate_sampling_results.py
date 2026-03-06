@@ -143,6 +143,7 @@ def _build_arg_parser():
     parser.add_argument("--hidden-size", type=int, default=256)
     parser.add_argument("--num-layers", type=int, default=4)
     parser.add_argument("--latent-dim", type=int, default=LATENT_DIM)
+    parser.add_argument("--eval-name", type=str, default="sampling_evaluation")
     return parser
 
 
@@ -189,4 +190,4 @@ if __name__ == '__main__':
 
     dataloader = DataLoader(dataset, batch_size=args.batch_size, shuffle=True)
 
-    evaluate_sampling_results(model, dataloader, args.model_path)
+    evaluate_sampling_results(model, dataloader, args.eval_name)
