@@ -155,7 +155,7 @@ if __name__ == "__main__":
     args = _build_arg_parser().parse_args()
     precompute_multishot_cluster_expectations(
         encoded_clusters_path=args.encoded_clusters_path,
-        shot_values=[256, 512, 1024, 2048, 4096],
+        shot_values=[16, 32, 64, 128, 256, 512, 1024, 2048, 4096],
         output_dir=args.output_dir,
         cache_prefix=args.cache_prefix,
         num_clusters=args.num_clusters,
