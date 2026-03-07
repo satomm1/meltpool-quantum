@@ -512,6 +512,250 @@ class KMeansMultiShotMeltpoolDataset(Dataset):
         return image
 
 
+class KMeansRealQuantumSubsetDataset(Dataset):
+    """
+    Dataset for real-QC subset training using compact cluster IDs.
+
+    This dataset consumes split-specific subset artifacts produced by
+    `build_real_qc_training_subset.py`:
+      - `usable_sample_indices_*.npy`: maps subset index -> original global sample index
+      - `compact_cluster_map_*.mmap`: compact cluster IDs for each timestep in each retained sample
+
+    Feature source modes
+    --------------------
+    1) Precomputed EV mode (preferred for speed):
+       - Provide `precomputed_cluster_ev_data_location` and/or
+         `precomputed_cluster_ev_metadata_location`.
+       - The EV cache stores one deterministic feature vector per compact cluster ID:
+         shape = (num_selected_clusters_encoded, num_features), dtype=float32.
+       - If metadata is provided, this class infers memmap shape (and can resolve relative data
+         paths from metadata).
+
+    2) On-the-fly EV mode:
+       - Provide `encoded_clusters_location` plus `num_selected_clusters`.
+       - Counts are loaded as shape (num_selected_clusters, 3, 2**num_qubits), and EVs are computed
+         during `__getitem__`.
+
+    Sample construction
+    -------------------
+    For each sample:
+      - the last `prev_time_steps` cluster IDs are selected from the 50-step sequence,
+      - unique compact IDs are gathered once,
+      - EV rows are looked up/computed once per unique ID,
+      - rows are expanded back to timestep order via inverse indices.
+
+    This avoids recomputation when the same cluster appears repeatedly within a sample.
+    """
+
+    def __init__(
+            self,
+            encoded_clusters_location: str,
+            usable_sample_indices_location: str,
+            compact_cluster_map_location: str,
+            target_latent_vectors_location: str,
+            num_selected_clusters: int = None,
+            num_qubits: int = 11,
+            num_shots: int = 4096,
+            precomputed_cluster_ev_data_location: str = None,
+            precomputed_cluster_ev_metadata_location: str = None,
+            prev_time_steps: int = 50,
+            include_shot_feature: bool = False,
+            target_image: bool = False,
+            layer_img_num_file: str = None,
+            meltpool_dir: str = None,
+    ):
+        if prev_time_steps > 50 or prev_time_steps <= 0:
+            raise ValueError("prev_time_steps must be between 1 and 50")
+        if num_shots <= 0:
+            raise ValueError("num_shots must be > 0")
+
+        self.prev_time_steps = prev_time_steps
+        self.num_qubits = int(num_qubits)
+        self.num_shots = int(num_shots)
+        self.include_shot_feature = bool(include_shot_feature)
+        self.observables = get_observables(self.num_qubits)
+        self.base_feature_dim = len(self.observables)
+        self.num_features = self.base_feature_dim + (1 if self.include_shot_feature else 0)
+        self.precomputed_cluster_evs = None
+        self.encoded_clusters = None
+
+        if (
+                precomputed_cluster_ev_data_location is not None
+                or precomputed_cluster_ev_metadata_location is not None
+        ):
+            inferred_clusters = None
+            inferred_features = None
+            resolved_data_path = precomputed_cluster_ev_data_location
+
+            if precomputed_cluster_ev_metadata_location is not None:
+                # Metadata defines authoritative EV shape for precomputed mode.
+                with open(precomputed_cluster_ev_metadata_location, "r", encoding="utf-8") as f:
+                    ev_meta = json.load(f)
+                shape = ev_meta.get("shape")
+                if (not isinstance(shape, list)) or len(shape) != 2:
+                    raise ValueError(
+                        "precomputed_cluster_ev_metadata_location must contain a valid 'shape' field "
+                        "with [num_selected_clusters, num_features]."
+                    )
+                inferred_clusters = int(shape[0])
+                inferred_features = int(shape[1])
+                if inferred_features != self.base_feature_dim:
+                    raise ValueError(
+                        "Precomputed EV feature dimension does not match expected observables "
+                        f"({inferred_features} vs {self.base_feature_dim})."
+                    )
+                if num_selected_clusters is not None and int(
+                        num_selected_clusters) != inferred_clusters:
+                    raise ValueError(
+                        "num_selected_clusters does not match precomputed EV metadata shape "
+                        f"({int(num_selected_clusters)} vs {inferred_clusters})."
+                    )
+
+                # Support relative paths stored in metadata JSON.
+                if ev_meta.get(
+                        "output_ev_data_path") and precomputed_cluster_ev_data_location is None:
+                    metadata_dir = Path(precomputed_cluster_ev_metadata_location).resolve().parent
+                    resolved_data_path = str(
+                        (metadata_dir / ev_meta["output_ev_data_path"]).resolve())
+
+            if resolved_data_path is None:
+                raise ValueError(
+                    "Precomputed EV mode requires precomputed_cluster_ev_data_location, or "
+                    "output_ev_data_path in precomputed_cluster_ev_metadata_location."
+                )
+
+            if inferred_clusters is None and num_selected_clusters is None:
+                raise ValueError(
+                    "num_selected_clusters must be provided when precomputed EV metadata is not provided."
+                )
+            self.num_selected_clusters = (
+                inferred_clusters if inferred_clusters is not None else int(num_selected_clusters)
+            )
+            if self.num_selected_clusters <= 0:
+                raise ValueError("num_selected_clusters must be > 0 for precomputed EV mode.")
+
+            self.precomputed_cluster_evs = np.memmap(
+                resolved_data_path,
+                dtype=np.float32,
+                mode="r",
+                shape=(self.num_selected_clusters, self.base_feature_dim),
+            )
+        else:
+            if encoded_clusters_location is None:
+                raise ValueError(
+                    "Provide either precomputed_cluster_ev_data_location or encoded_clusters_location."
+                )
+            if num_selected_clusters is None:
+                raise ValueError(
+                    "num_selected_clusters must be provided when using encoded_clusters_location."
+                )
+            self.num_selected_clusters = int(num_selected_clusters)
+            if self.num_selected_clusters <= 0:
+                raise ValueError("num_selected_clusters must be > 0")
+            count_dtype = np.uint16 if self.num_shots <= np.iinfo(np.uint16).max else np.uint32
+            self.encoded_clusters = np.memmap(
+                encoded_clusters_location,
+                dtype=count_dtype,
+                mode="r",
+                shape=(self.num_selected_clusters, 3, 2 ** self.num_qubits),
+            )
+
+        self.usable_sample_indices = np.load(usable_sample_indices_location).astype(np.int64,
+                                                                                    copy=False)
+        if self.usable_sample_indices.ndim != 1:
+            raise ValueError("usable_sample_indices must be a 1D array.")
+        self.num_samples = int(self.usable_sample_indices.shape[0])
+
+        compact_dtype = np.uint16 if self.num_selected_clusters <= np.iinfo(
+            np.uint16).max else np.uint32
+        self.compact_cluster_map = np.memmap(
+            compact_cluster_map_location,
+            dtype=compact_dtype,
+            mode="r",
+            shape=(self.num_samples * 50,),
+        )
+        if self.compact_cluster_map.size > 0:
+            max_cluster = int(self.compact_cluster_map.max())
+            if max_cluster >= self.num_selected_clusters:
+                raise ValueError(
+                    f"compact_cluster_map has out-of-range compact IDs (max {max_cluster}, "
+                    f"num_selected_clusters={self.num_selected_clusters})."
+                )
+
+        self.target_latent_vectors = torch.load(target_latent_vectors_location, map_location="cpu")
+
+        self.target_image = target_image
+        self.layer_img_num_map = None
+        self.meltpool_dir = meltpool_dir
+        self.image_transform = None
+        if self.target_image:
+            if layer_img_num_file is None or meltpool_dir is None:
+                raise ValueError("layer_img_num_file must be provided if target_image is True")
+            with open(layer_img_num_file, "rb") as f:
+                self.layer_img_num_map = pickle.load(f)
+            self.image_transform = transforms.Compose([
+                transforms.Resize((128, 128)),
+                transforms.ToTensor()
+            ])
+
+    def __len__(self):
+        return self.num_samples
+
+    @staticmethod
+    def _gather_unique_rows(arr, indices):
+        unique_indices, inverse = np.unique(indices, return_inverse=True)
+        unique_rows = arr[unique_indices]
+        return unique_rows, inverse
+
+    def __getitem__(self, idx):
+        if idx < 0 or idx >= self.num_samples:
+            raise IndexError(f"Index {idx} out of range for dataset of size {self.num_samples}.")
+
+        original_sample_idx = int(self.usable_sample_indices[idx])
+        compact_cluster_indices = self.compact_cluster_map[
+            50 * idx + (50 - self.prev_time_steps):50 * (idx + 1)
+        ]
+
+        if self.precomputed_cluster_evs is not None:
+            # Fast path: gather EV rows directly from precomputed cache.
+            unique_pp, inverse = self._gather_unique_rows(
+                self.precomputed_cluster_evs, compact_cluster_indices
+            )
+            pp = unique_pp[inverse]
+        else:
+            # Compatibility path: compute EVs from raw real-QC counts on demand.
+            unique_counts, inverse = self._gather_unique_rows(
+                self.encoded_clusters, compact_cluster_indices
+            )
+            unique_pp = compute_all_expectation_values(
+                unique_counts, self.observables, self.num_shots
+            ).astype(np.float32, copy=False)
+            pp = unique_pp[inverse]
+
+        if self.include_shot_feature:
+            pp_with_shot = np.empty((self.prev_time_steps, self.num_features), dtype=np.float32)
+            pp_with_shot[:, :self.base_feature_dim] = pp
+            pp_with_shot[:, -1] = np.float32(1.0 / np.sqrt(self.num_shots))
+            pp_tensor = torch.from_numpy(pp_with_shot)
+        else:
+            pp_tensor = torch.from_numpy(pp)
+
+        target = self._get_target(original_sample_idx)
+        return pp_tensor, target
+
+    def _get_target(self, original_sample_idx: int):
+        if self.target_image:
+            return self._get_image_from_idx(original_sample_idx)
+        return self.target_latent_vectors[original_sample_idx]
+
+    def _get_image_from_idx(self, original_sample_idx: int):
+        layer_num, img_num = self.layer_img_num_map[original_sample_idx]
+        img_path = self.meltpool_dir + f"/Processed_L{layer_num:04d}/frame{img_num + 1:05d}.png"
+        image = Image.open(img_path)
+        image = self.image_transform(image)
+        return image
+
+
 class KMeansStochasticShotMeltpoolDataset(Dataset):
     """
     KMeans dataset that uses a single high-shot counts file (e.g., 4096 shots) and performs
@@ -774,23 +1018,70 @@ if __name__ == "__main__":
     #     precomputed_cluster_ev_data_location="process_parameters/kmeans/multishot_cluster_ev_cache_data.mmap",
     # )
 
-    dataset = KMeansStochasticShotMeltpoolDataset(
-        encoded_clusters_location="./process_parameters/kmeans"
-                                  "/encoded_50000clusters_mb_iso10_1blocks_sampled_4096shots.mmap",
-        full_shots=4096,
-        shot_values=[256, 512, 1024, 2048, 4096],
-        target_latent_vectors_location="./process_parameters/test_latent_vectors.pt",
-        index_location="process_parameters/test_data_index_map.pkl",
-        cluster_map_location="process_parameters/kmeans/test_50000cluster_mapping.npy"
+    # -------- Real-QC subset smoke test --------
+    # This test runs only when the expected real-QC subset artifacts exist.
+    real_qc_required = [
+        Path("./process_parameters/quantum_data/quantum_encoded_clusters.mmap"),
+        Path("./process_parameters/quantum_data/usable_sample_indices_test.npy"),
+        Path("./process_parameters/quantum_data/compact_cluster_map_test.mmap"),
+        Path("./process_parameters/test_latent_vectors.pt"),
+    ]
+    real_qc_precomputed_ev = Path("./process_parameters/quantum_data/cluster_ev_cache.mmap")
+    real_qc_precomputed_ev_meta = Path(
+        "./process_parameters/quantum_data/cluster_ev_cache_metadata.json"
     )
+    if all(p.exists() for p in real_qc_required):
+        print("Running KMeansRealQuantumSubsetDataset smoke test...")
+        precomputed_ev_location = str(
+            real_qc_precomputed_ev) if real_qc_precomputed_ev.exists() else None
+        precomputed_ev_meta_location = (
+            str(real_qc_precomputed_ev_meta) if real_qc_precomputed_ev_meta.exists() else None
+        )
+        real_qc_dataset = KMeansRealQuantumSubsetDataset(
+            encoded_clusters_location=str(
+                real_qc_required[0]) if precomputed_ev_location is None else None,
+            precomputed_cluster_ev_data_location=precomputed_ev_location,
+            precomputed_cluster_ev_metadata_location=precomputed_ev_meta_location,
+            usable_sample_indices_location=str(real_qc_required[1]),
+            compact_cluster_map_location=str(real_qc_required[2]),
+            target_latent_vectors_location=str(real_qc_required[3]),
+            num_qubits=11,
+            num_shots=4096,
+            prev_time_steps=50,
+            include_shot_feature=False,
+        )
+        print(f"Real-QC subset dataset size: {len(real_qc_dataset)}")
+        real_qc_iter = iter(real_qc_dataset)
+        for i in range(min(3, len(real_qc_dataset))):
+            pp_i, target_i = next(real_qc_iter)
+            print(
+                f"[Real-QC] Sample {i}: pp shape={tuple(pp_i.shape)}, target shape={tuple(target_i.shape)}")
+    else:
+        print("Skipping real-QC subset smoke test (required files not found).")
 
-    dataset_iter = iter(dataset)
+    # -------- Stochastic shot dataset smoke test --------
+    stochastic_required = [
+        Path(
+            "./process_parameters/kmeans/encoded_50000clusters_mb_iso10_1blocks_sampled_4096shots.mmap"),
+        Path("./process_parameters/test_latent_vectors.pt"),
+        Path("./process_parameters/test_data_index_map.pkl"),
+        Path("./process_parameters/kmeans/test_50000cluster_mapping.npy"),
+    ]
+    if all(p.exists() for p in stochastic_required):
+        print("\nRunning KMeansStochasticShotMeltpoolDataset smoke test...")
+        dataset = KMeansStochasticShotMeltpoolDataset(
+            encoded_clusters_location=str(stochastic_required[0]),
+            full_shots=4096,
+            shot_values=[256, 512, 1024, 2048, 4096],
+            target_latent_vectors_location=str(stochastic_required[1]),
+            index_location=str(stochastic_required[2]),
+            cluster_map_location=str(stochastic_required[3]),
+        )
 
-    for i in range(5):
-        pp_i, target_i = next(dataset_iter)
-        print(f"Sample {i}:")
-        print(f"Input features (encoded cluster center): {pp_i}")
-        # print(f"PP shape: {pp_i.shape}")
-        # print(f"Target latent vector: {target_i}")
-        # print(f"Number of shots used in encoding: {num_shots}")
-        print()
+        dataset_iter = iter(dataset)
+        for i in range(3):
+            pp_i, target_i = next(dataset_iter)
+            print(
+                f"[Stochastic] Sample {i}: pp shape={tuple(pp_i.shape)}, target shape={tuple(target_i.shape)}")
+    else:
+        print("Skipping stochastic-shot smoke test (required files not found).")
