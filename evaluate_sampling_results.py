@@ -16,12 +16,64 @@ DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 LATENT_DIM = 512  # Must match the latent_vec_dim used during training
 
 
-def evaluate_sampling_results(model, dataloader, name):
+def _decode_shots_from_feature(pp, min_shots, max_shots):
+    """
+    Decode the normalized shot feature back to integer shot counts.
+
+    The dataset encodes shots as:
+        norm = (log(shots) - log(min_shots)) / (log(max_shots) - log(min_shots))
+    """
+    norm_num_shots = pp[:, 0, -1].detach().cpu().numpy()
+    log_min = np.log(float(min_shots))
+    log_max = np.log(float(max_shots))
+    log_num_shots = norm_num_shots * (log_max - log_min) + log_min
+    return np.round(np.exp(log_num_shots)).astype(int)
+
+
+def _resolve_batch_shots(
+        pp,
+        batch_size,
+        shot_values,
+        include_shot_feature,
+        single_shot_value,
+        dataset,
+):
+    """
+    Resolve shot count for each sample in a batch.
+
+    - If the dataset includes a shot feature, decode from input tensor.
+    - If not, use single_shot_value (or a single shot value in shot_values).
+    """
+    if include_shot_feature:
+        min_shots = getattr(dataset, "min_shots", min(shot_values))
+        max_shots = getattr(dataset, "max_shots", max(shot_values))
+        return _decode_shots_from_feature(pp, min_shots=min_shots, max_shots=max_shots)
+
+    if single_shot_value is not None:
+        return np.full((batch_size,), int(single_shot_value), dtype=int)
+
+    if shot_values and len(shot_values) == 1:
+        return np.full((batch_size,), int(shot_values[0]), dtype=int)
+
+    raise ValueError(
+        "Cannot infer shots without shot feature when evaluating multiple shot values. "
+        "Use --include-shot-feature, or pass --single-shot-value."
+    )
+
+
+def evaluate_sampling_results(
+        model,
+        dataloader,
+        name,
+        shot_values,
+        include_shot_feature,
+        has_variance_head,
+        single_shot_value=None,
+):
     """
     This function evaluates the sampling results of the model on the given dataloader. Specifically,
-    it computes the MSE error between predicted and true values and the predicted standard
-    deviation. We keep track of the results for different number of shots, and plot the results
-    over the number of shots.
+    it computes MSE between predicted and true values and (optionally) predicted std if the model
+    has a variance head. We keep per-shot metrics and plot results over shot count.
 
     Args:
         model:  the trained model to evaluate
@@ -33,7 +85,7 @@ def evaluate_sampling_results(model, dataloader, name):
 
     # Keep per-shot metrics so we can average across all examples at each shot count.
     mse_by_shots = {}
-    std_by_shots = {}
+    std_by_shots = {} if has_variance_head else None
 
     model.eval()
     with torch.no_grad():
@@ -43,27 +95,34 @@ def evaluate_sampling_results(model, dataloader, name):
             target = target.to(DEVICE)
             outputs = model(pp)
 
-            mean = outputs[:, :model.latent_dim]
+            if has_variance_head:
+                mean = outputs[:, :model.latent_dim]
+                log_var = outputs[:, model.latent_dim:]
+                var = torch.exp(log_var)
+                std = torch.sqrt(var).mean(dim=1).cpu().numpy()
+            else:
+                mean = outputs
             mse = torch.mean((mean - target) ** 2, dim=1).cpu().numpy()
 
-            log_var = outputs[:, model.latent_dim:]
-            var = torch.exp(log_var)
-            std = torch.sqrt(var).mean(dim=1).cpu().numpy()
+            num_shots = _resolve_batch_shots(
+                pp=pp,
+                batch_size=pp.shape[0],
+                shot_values=shot_values,
+                include_shot_feature=include_shot_feature,
+                single_shot_value=single_shot_value,
+                dataset=dataloader.dataset,
+            )
 
-            # The last feature is log(num_shots) and then normalized between [0,1],
-            # Now we unnormalize it back to the original shot counts, then invert to get the number of shots.
-            norm_num_shots = pp[:, 0, -1]
-            log_num_shots = norm_num_shots * (torch.log(
-                torch.tensor(max(args.shot_values), dtype=torch.float32)) - torch.log(
-                torch.tensor(min(args.shot_values), dtype=torch.float32))) + torch.log(
-                torch.tensor(min(args.shot_values), dtype=torch.float32))
-            num_shots = torch.exp(log_num_shots).cpu().numpy()
-            num_shots = np.round(num_shots).astype(int)  # Round to nearest integer
+            if has_variance_head:
+                iterator = zip(num_shots, mse, std)
+            else:
+                iterator = ((s, m, None) for s, m in zip(num_shots, mse))
 
-            for shots_i, mse_i, std_i in zip(num_shots, mse, std):
+            for shots_i, mse_i, std_i in iterator:
                 shots_i = int(shots_i)
                 mse_by_shots.setdefault(shots_i, []).append(float(mse_i))
-                std_by_shots.setdefault(shots_i, []).append(float(std_i))
+                if has_variance_head:
+                    std_by_shots.setdefault(shots_i, []).append(float(std_i))
 
     if not mse_by_shots:
         print("No samples found in dataloader.")
@@ -71,11 +130,15 @@ def evaluate_sampling_results(model, dataloader, name):
 
     sorted_shots = np.array(sorted(mse_by_shots.keys()))
     mean_mse = np.array([np.mean(mse_by_shots[s]) for s in sorted_shots])
-    mean_std = np.array([np.mean(std_by_shots[s]) for s in sorted_shots])
     std_mse = np.array([np.std(mse_by_shots[s]) for s in sorted_shots])
-    std_std = np.array([np.std(std_by_shots[s]) for s in sorted_shots])
 
-    fig, axes = plt.subplots(1, 2, figsize=(14, 5), sharex=True)
+    if has_variance_head:
+        mean_std = np.array([np.mean(std_by_shots[s]) for s in sorted_shots])
+        std_std = np.array([np.std(std_by_shots[s]) for s in sorted_shots])
+        fig, axes = plt.subplots(1, 2, figsize=(14, 5), sharex=True)
+    else:
+        fig, ax = plt.subplots(1, 1, figsize=(7, 5), sharex=True)
+        axes = [ax]
 
     axes[0].plot(sorted_shots, mean_mse, marker='o', linewidth=2)
     axes[0].fill_between(sorted_shots, mean_mse - std_mse, mean_mse + std_mse, alpha=0.2)
@@ -84,13 +147,14 @@ def evaluate_sampling_results(model, dataloader, name):
     axes[0].set_ylabel("MSE")
     axes[0].grid(True, alpha=0.3)
 
-    axes[1].plot(sorted_shots, mean_std, marker='o', linewidth=2, color='tab:orange')
-    axes[1].fill_between(sorted_shots, mean_std - std_std, mean_std + std_std,
-                         alpha=0.2, color='tab:orange')
-    axes[1].set_title("Average Predicted Std vs Number of Shots")
-    axes[1].set_xlabel("Number of shots")
-    axes[1].set_ylabel("Predicted std")
-    axes[1].grid(True, alpha=0.3)
+    if has_variance_head:
+        axes[1].plot(sorted_shots, mean_std, marker='o', linewidth=2, color='tab:orange')
+        axes[1].fill_between(sorted_shots, mean_std - std_std, mean_std + std_std,
+                             alpha=0.2, color='tab:orange')
+        axes[1].set_title("Average Predicted Std vs Number of Shots")
+        axes[1].set_xlabel("Number of shots")
+        axes[1].set_ylabel("Predicted std")
+        axes[1].grid(True, alpha=0.3)
 
     plt.tight_layout()
     plt.show()
@@ -143,6 +207,28 @@ def _build_arg_parser():
     parser.add_argument("--hidden-size", type=int, default=256)
     parser.add_argument("--num-layers", type=int, default=4)
     parser.add_argument("--latent-dim", type=int, default=LATENT_DIM)
+    parser.add_argument(
+        "--include-shot-feature",
+        action="store_true",
+        help="Set if dataset inputs include normalized shot feature as last channel.",
+    )
+    parser.add_argument(
+        "--has-variance-head",
+        action="store_true",
+        help="Set if model outputs mean+logvar (2*latent_dim).",
+    )
+    parser.add_argument(
+        "--single-shot-value",
+        type=int,
+        default=None,
+        help="Required when include-shot-feature is false and evaluating a single-shot model.",
+    )
+    parser.add_argument(
+        "--num-parameters",
+        type=int,
+        default=None,
+        help="Optional explicit input feature count for MeltpoolLSTM; default infers 33 or 34.",
+    )
     parser.add_argument("--eval-name", type=str, default="sampling_evaluation")
     return parser
 
@@ -150,13 +236,16 @@ def _build_arg_parser():
 if __name__ == '__main__':
     args = _build_arg_parser().parse_args()
 
-    # 3 * (10 pp + 1) + 1 shot feature = 34
+    inferred_num_parameters = 34 if args.include_shot_feature else 33
+    num_parameters = int(
+        args.num_parameters) if args.num_parameters is not None else inferred_num_parameters
+
     model = MeltpoolLSTM(
-        num_parameters=34,
+        num_parameters=num_parameters,
         latent_vec_dim=args.latent_dim,
         hidden_size=args.hidden_size,
         num_layers=args.num_layers,
-        uncertainty_estimation=True,
+        uncertainty_estimation=bool(args.has_variance_head),
         precomputed_data=False,
     )
     load_model(model, args.model_path)
@@ -169,6 +258,7 @@ if __name__ == '__main__':
         cluster_map_location=args.cluster_map_location,
         precomputed_cluster_ev_metadata_location=args.multishot_ev_metadata_location,
         precomputed_cluster_ev_data_location=args.multishot_ev_data_location,
+        include_shot_feature=bool(args.include_shot_feature),
         prev_time_steps=args.prev_time_steps,
         num_qubits=args.num_qubits,
         num_clusters=args.num_clusters,
@@ -188,6 +278,14 @@ if __name__ == '__main__':
     #     num_clusters=args.num_clusters
     # )
 
-    dataloader = DataLoader(dataset, batch_size=args.batch_size, shuffle=True)
+    dataloader = DataLoader(dataset, batch_size=args.batch_size, shuffle=False)
 
-    evaluate_sampling_results(model, dataloader, args.eval_name)
+    evaluate_sampling_results(
+        model=model,
+        dataloader=dataloader,
+        name=args.eval_name,
+        shot_values=[int(s) for s in args.shot_values],
+        include_shot_feature=bool(args.include_shot_feature),
+        has_variance_head=bool(args.has_variance_head),
+        single_shot_value=args.single_shot_value,
+    )
