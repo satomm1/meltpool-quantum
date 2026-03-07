@@ -32,6 +32,7 @@ def _decode_shots_from_feature(pp, min_shots, max_shots):
 
 def _resolve_batch_shots(
         pp,
+        batch_start_idx,
         batch_size,
         shot_values,
         include_shot_feature,
@@ -52,12 +53,21 @@ def _resolve_batch_shots(
     if single_shot_value is not None:
         return np.full((batch_size,), int(single_shot_value), dtype=int)
 
-    if shot_values and len(shot_values) == 1:
-        return np.full((batch_size,), int(shot_values[0]), dtype=int)
+    if hasattr(dataset, "num_samples") and hasattr(dataset, "shot_values"):
+        # KMeansMultiShotMeltpoolDataset and KMeansStochasticShotMeltpoolDataset expand data as:
+        #   expanded_idx = shot_idx * num_samples + original_sample_idx
+        # so we can recover shot ID from contiguous dataset index ranges.
+        num_samples = int(dataset.num_samples)
+        all_shots = [int(s) for s in dataset.shot_values]
+        expanded_indices = np.arange(batch_start_idx, batch_start_idx + batch_size, dtype=np.int64)
+        shot_indices = expanded_indices // num_samples
+        if np.any(shot_indices < 0) or np.any(shot_indices >= len(all_shots)):
+            raise ValueError("Recovered shot indices are out of range for dataset shot_values.")
+        return np.asarray([all_shots[int(i)] for i in shot_indices], dtype=int)
 
     raise ValueError(
-        "Cannot infer shots without shot feature when evaluating multiple shot values. "
-        "Use --include-shot-feature, or pass --single-shot-value."
+        "Cannot infer shots without shot feature. Use --single-shot-value, or evaluate on an "
+        "expanded dataset that exposes num_samples + shot_values ordering."
     )
 
 
@@ -88,6 +98,7 @@ def evaluate_sampling_results(
     std_by_shots = {} if has_variance_head else None
 
     model.eval()
+    num_seen = 0
     with torch.no_grad():
         for batch in tqdm.tqdm(dataloader, desc="Evaluating sampling results"):
             pp, target = batch
@@ -106,12 +117,14 @@ def evaluate_sampling_results(
 
             num_shots = _resolve_batch_shots(
                 pp=pp,
+                batch_start_idx=num_seen,
                 batch_size=pp.shape[0],
                 shot_values=shot_values,
                 include_shot_feature=include_shot_feature,
                 single_shot_value=single_shot_value,
                 dataset=dataloader.dataset,
             )
+            num_seen += pp.shape[0]
 
             if has_variance_head:
                 iterator = zip(num_shots, mse, std)
