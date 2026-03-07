@@ -787,6 +787,7 @@ class QuantumComputerProcessParameterEncoder(SamplerProcessParameterEncoder):
                  processed_data_directory="process_parameters",
                  save_directory="quantum_results",
                  api_key_file="apikey.json",
+                 crn=None,
                  backend_name='ibm_torino',
                  fake=True
                  ):
@@ -816,10 +817,10 @@ class QuantumComputerProcessParameterEncoder(SamplerProcessParameterEncoder):
         self.service = None
         self.backend = None  # The backend for running the circuit on a real quantum device
         self.pm = None  # The preset pass manager for transpiling the circuit for the real device
-        self._setup_account(api_key_file)
+        self._setup_account(api_key_file, crn)
         self._setup_backend(backend_name=backend_name)
 
-    def _setup_account(self, api_key_file):
+    def _setup_account(self, api_key_file, crn):
         """
         Set up the account for accessing the real quantum device. This method should handle the
         authentication process using the provided API key file and set up the necessary
@@ -841,7 +842,7 @@ class QuantumComputerProcessParameterEncoder(SamplerProcessParameterEncoder):
 
             # Save the account (only need to do this once)
             QiskitRuntimeService.save_account(token=api_key, overwrite=True, region='us-east',
-                                              instance="crn:v1:bluemix:public:quantum-computing:us-east:a/0d940a59b3684541bae050f33af15f99:98ac63b0-7a49-4808-9605-7245b2a0dae5::"
+                                              instance=crn
                                               )
             self.service = QiskitRuntimeService()
 

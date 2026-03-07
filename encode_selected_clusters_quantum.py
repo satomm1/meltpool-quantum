@@ -46,6 +46,7 @@ def encode_selected_clusters_on_quantum_computer(
         merge: bool = False,
         backend_name: str = "ibm_torino",
         api_key_file: str = "apikey.json",
+        crn: str = None,
         save_directory: str = "quantum_results",
         shots: int = 4096,
         batch_size: int = 8,
@@ -134,6 +135,7 @@ def encode_selected_clusters_on_quantum_computer(
         processed_data_directory="process_parameters",
         save_directory=save_directory,
         api_key_file=api_key_file,
+        crn=crn,
         backend_name=backend_name,
         fake=fake,
     )
@@ -204,6 +206,8 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--alpha", type=float, default=1.0)
     parser.add_argument("--backend-name", type=str, default="ibm_torino")
     parser.add_argument("--api-key-file", type=str, default="apikey.json")
+    parser.add_argument("--crn", type=str,
+                        default="crn:v1:bluemix:public:quantum-computing:us-east:a/0d940a59b3684541bae050f33af15f99:98ac63b0-7a49-4808-9605-7245b2a0dae5::")
     parser.add_argument("--save-directory", type=str,
                         default="./process_parameters/quantum_data/individual_results/")
     parser.add_argument("--shots", type=int, default=4096)
@@ -230,6 +234,7 @@ if __name__ == "__main__":
         merge=args.merge,
         backend_name=args.backend_name,
         api_key_file=args.api_key_file,
+        crn=args.crn,
         save_directory=args.save_directory,
         shots=args.shots,
         batch_size=args.batch_size,
