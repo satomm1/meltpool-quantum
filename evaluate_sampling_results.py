@@ -153,12 +153,24 @@ def evaluate_sampling_results(
         fig, ax = plt.subplots(1, 1, figsize=(7, 5), sharex=True)
         axes = [ax]
 
-    axes[0].plot(sorted_shots, mean_mse, marker='o', linewidth=2)
-    axes[0].fill_between(sorted_shots, mean_mse - std_mse, mean_mse + std_mse, alpha=0.2)
+    axes[0].errorbar(
+        sorted_shots,
+        mean_mse,
+        yerr=std_mse,
+        fmt='-o',
+        linewidth=2,
+        capsize=4,
+        elinewidth=1.5,
+        label='mean(MSE) ± std(MSE)',
+    )
     axes[0].set_title("Average MSE vs Number of Shots")
     axes[0].set_xlabel("Number of shots")
     axes[0].set_ylabel("MSE")
+    axes[0].set_xscale("log", base=2)
+    axes[0].set_xticks(sorted_shots)
+    axes[0].set_xticklabels([str(int(s)) for s in sorted_shots])
     axes[0].grid(True, alpha=0.3)
+    axes[0].legend(loc="best")
 
     if has_variance_head:
         axes[1].plot(sorted_shots, mean_std, marker='o', linewidth=2, color='tab:orange')
@@ -167,6 +179,9 @@ def evaluate_sampling_results(
         axes[1].set_title("Average Predicted Std vs Number of Shots")
         axes[1].set_xlabel("Number of shots")
         axes[1].set_ylabel("Predicted std")
+        axes[1].set_xscale("log", base=2)
+        axes[1].set_xticks(sorted_shots)
+        axes[1].set_xticklabels([str(int(s)) for s in sorted_shots])
         axes[1].grid(True, alpha=0.3)
 
     plt.tight_layout()
