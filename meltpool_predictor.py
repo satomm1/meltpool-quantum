@@ -10,9 +10,10 @@ import argparse
 
 from autoencoder import ConvAutoencoder
 from torch_meltpool_datasets import (MeltpoolDataset, KMeansMeltpoolDataset,
-                                     MeltpoolDatasetSampled, KMeansPrecomputedDataset,
+                                     KMeansPrecomputedDataset,
                                      KMeansMultiShotMeltpoolDataset,
-                                     KMeansStochasticShotMeltpoolDataset)
+                                     KMeansStochasticShotMeltpoolDataset,
+                                     KMeansRealQuantumSubsetDataset)
 from utils import save_model, load_model
 
 # device
@@ -529,17 +530,92 @@ def get_datasets(dataset_type, nn_type, kmeans=False, num_clusters=10000, num_bl
                  precomputed=False, shot_values=None, multishot_ev_metadata_location=None,
                  multishot_ev_data_location=None, stochastic_resample=False,
                  stochastic_base_counts_location=None, stochastic_base_shots=4096,
-                 stochastic_random_seed=42):
-    if uncertainty:
-        MeltpoolDatasetClass = MeltpoolDatasetSampled
-    else:
-        MeltpoolDatasetClass = MeltpoolDataset
+                 stochastic_random_seed=42, real_qc_subset=False,
+                 real_qc_encoded_clusters_location=None,
+                 real_qc_precomputed_ev_data_location=None,
+                 real_qc_precomputed_ev_metadata_location=None,
+                 real_qc_num_selected_clusters=None,
+                 real_qc_num_shots=4096,
+                 real_qc_train_usable_indices_location=None,
+                 real_qc_val_usable_indices_location=None,
+                 real_qc_test_usable_indices_location=None,
+                 real_qc_train_compact_cluster_map_location=None,
+                 real_qc_val_compact_cluster_map_location=None,
+                 real_qc_test_compact_cluster_map_location=None):
+    MeltpoolDatasetClass = MeltpoolDataset
 
     if dataset_type == 'quantum':
         if nn_type == 'lstm':
             # Create datasets and dataloaders
             if kmeans:
-                if uncertainty and shot_values:
+                if real_qc_subset:
+                    required = {
+                        "real_qc_train_usable_indices_location": real_qc_train_usable_indices_location,
+                        "real_qc_val_usable_indices_location": real_qc_val_usable_indices_location,
+                        "real_qc_test_usable_indices_location": real_qc_test_usable_indices_location,
+                        "real_qc_train_compact_cluster_map_location": real_qc_train_compact_cluster_map_location,
+                        "real_qc_val_compact_cluster_map_location": real_qc_val_compact_cluster_map_location,
+                        "real_qc_test_compact_cluster_map_location": real_qc_test_compact_cluster_map_location,
+                    }
+                    missing = [k for k, v in required.items() if v is None]
+                    if missing:
+                        raise ValueError(f"Missing required real-QC subset arguments: {missing}")
+                    if (
+                            real_qc_encoded_clusters_location is None
+                            and real_qc_precomputed_ev_data_location is None
+                            and real_qc_precomputed_ev_metadata_location is None
+                    ):
+                        raise ValueError(
+                            "Real-QC subset requires one of: real_qc_encoded_clusters_location, "
+                            "real_qc_precomputed_ev_data_location, or "
+                            "real_qc_precomputed_ev_metadata_location."
+                        )
+                    if (
+                            real_qc_precomputed_ev_metadata_location is None
+                            and real_qc_num_selected_clusters is None
+                    ):
+                        raise ValueError(
+                            "Real-QC subset requires real_qc_num_selected_clusters unless "
+                            "real_qc_precomputed_ev_metadata_location is provided."
+                        )
+
+                    common_real_qc_kwargs = dict(
+                        encoded_clusters_location=real_qc_encoded_clusters_location,
+                        precomputed_cluster_ev_data_location=real_qc_precomputed_ev_data_location,
+                        precomputed_cluster_ev_metadata_location=real_qc_precomputed_ev_metadata_location,
+                        num_selected_clusters=(
+                            int(real_qc_num_selected_clusters)
+                            if real_qc_num_selected_clusters is not None else None
+                        ),
+                        num_qubits=11,
+                        num_shots=int(real_qc_num_shots),
+                        prev_time_steps=prev_t,
+                        include_shot_feature=bool(uncertainty),
+                        target_image=fine_tune,
+                        meltpool_dir="../processed_images",
+                    )
+                    train_dataset = KMeansRealQuantumSubsetDataset(
+                        usable_sample_indices_location=real_qc_train_usable_indices_location,
+                        compact_cluster_map_location=real_qc_train_compact_cluster_map_location,
+                        target_latent_vectors_location="process_parameters/train_latent_vectors.pt",
+                        layer_img_num_file="./process_parameters/train_layer_img_map_subsetiso10.pkl",
+                        **common_real_qc_kwargs,
+                    )
+                    val_dataset = KMeansRealQuantumSubsetDataset(
+                        usable_sample_indices_location=real_qc_val_usable_indices_location,
+                        compact_cluster_map_location=real_qc_val_compact_cluster_map_location,
+                        target_latent_vectors_location="process_parameters/val_latent_vectors.pt",
+                        layer_img_num_file="./process_parameters/val_layer_img_map_subsetiso10.pkl",
+                        **common_real_qc_kwargs,
+                    )
+                    test_dataset = KMeansRealQuantumSubsetDataset(
+                        usable_sample_indices_location=real_qc_test_usable_indices_location,
+                        compact_cluster_map_location=real_qc_test_compact_cluster_map_location,
+                        target_latent_vectors_location="process_parameters/test_latent_vectors.pt",
+                        layer_img_num_file="./process_parameters/test_layer_img_map_subsetiso10.pkl",
+                        **common_real_qc_kwargs,
+                    )
+                elif uncertainty and shot_values:
                     if stochastic_resample:
                         base_counts_location = stochastic_base_counts_location or (
                             f"process_parameters/kmeans/encoded_{num_clusters}clusters"
@@ -959,6 +1035,31 @@ if __name__ == "__main__":
         help='Disable pinned host memory in DataLoader.',
     )
     parser.add_argument(
+        '--real-qc-subset',
+        action='store_true',
+        help='Use only fully covered samples from real-quantum encoded selected clusters.',
+    )
+    parser.add_argument('--real-qc-encoded-clusters-location', type=str,
+                        default="./process_parameters/quantum_data/quantum_encoded_clusters.mmap")
+    parser.add_argument('--real-qc-precomputed-ev-data-location', type=str,
+                        default="./process_parameters/quantum_data/cluster_ev_cache.mmap")
+    parser.add_argument('--real-qc-precomputed-ev-metadata-location', type=str,
+                        default="./process_parameters/quantum_data/cluster_ev_cache_metadata.json")
+    parser.add_argument('--real-qc-num-selected-clusters', type=int, default=None)
+    parser.add_argument('--real-qc-num-shots', type=int, default=4096)
+    parser.add_argument('--real-qc-train-usable-indices-location', type=str,
+                        default="./process_parameters/quantum_data/usable_sample_indices_train.npy")
+    parser.add_argument('--real-qc-val-usable-indices-location', type=str,
+                        default="./process_parameters/quantum_data/usable_sample_indices_val.npy")
+    parser.add_argument('--real-qc-test-usable-indices-location', type=str,
+                        default="./process_parameters/quantum_data/usable_sample_indices_test.npy")
+    parser.add_argument('--real-qc-train-compact-cluster-map-location', type=str,
+                        default="./process_parameters/quantum_data/compact_cluster_map_train.mmap")
+    parser.add_argument('--real-qc-val-compact-cluster-map-location', type=str,
+                        default="./process_parameters/quantum_data/compact_cluster_map_val.mmap")
+    parser.add_argument('--real-qc-test-compact-cluster-map-location', type=str,
+                        default="./process_parameters/quantum_data/compact_cluster_map_test.mmap")
+    parser.add_argument(
         '--save-every-steps',
         type=int,
         default=0,
@@ -999,6 +1100,38 @@ if __name__ == "__main__":
         raise ValueError("--prefetch-factor must be > 0.")
     if args.num_workers < 0:
         raise ValueError("--num-workers must be >= 0.")
+    if args.real_qc_subset:
+        required = {
+            "--real-qc-train-usable-indices-location": args.real_qc_train_usable_indices_location,
+            "--real-qc-val-usable-indices-location": args.real_qc_val_usable_indices_location,
+            "--real-qc-test-usable-indices-location": args.real_qc_test_usable_indices_location,
+            "--real-qc-train-compact-cluster-map-location": args.real_qc_train_compact_cluster_map_location,
+            "--real-qc-val-compact-cluster-map-location": args.real_qc_val_compact_cluster_map_location,
+            "--real-qc-test-compact-cluster-map-location": args.real_qc_test_compact_cluster_map_location,
+        }
+        missing = [k for k, v in required.items() if v is None]
+        if missing:
+            raise ValueError(f"--real-qc-subset requires arguments: {missing}")
+        if (
+                args.real_qc_encoded_clusters_location is None
+                and args.real_qc_precomputed_ev_data_location is None
+                and args.real_qc_precomputed_ev_metadata_location is None
+        ):
+            raise ValueError(
+                "--real-qc-subset requires one of: --real-qc-encoded-clusters-location, "
+                "--real-qc-precomputed-ev-data-location, or "
+                "--real-qc-precomputed-ev-metadata-location."
+            )
+        if (
+                args.real_qc_precomputed_ev_metadata_location is None
+                and args.real_qc_num_selected_clusters is None
+        ):
+            raise ValueError(
+                "--real-qc-subset requires --real-qc-num-selected-clusters unless "
+                "--real-qc-precomputed-ev-metadata-location is provided."
+            )
+        if args.real_qc_num_shots <= 0:
+            raise ValueError("--real-qc-num-shots must be > 0.")
 
     # Hyperparameters
     latent_dim = 512  # Dimension of the target latent vector
@@ -1062,6 +1195,8 @@ if __name__ == "__main__":
             name += f"_shotcycle{len(args.shot_values)}"
             if args.stochastic_shot_resample:
                 name += f"_stochastic{int(args.stochastic_base_shots)}base"
+    if args.real_qc_subset:
+        name += "_realqc_subset"
 
     # Initialize model, loss function, and optimizer
     model, autoencoder = get_model(nn_type, n_parameters, latent_dim, hidden_size,
@@ -1097,6 +1232,18 @@ if __name__ == "__main__":
         stochastic_base_counts_location=args.stochastic_base_counts_location,
         stochastic_base_shots=args.stochastic_base_shots,
         stochastic_random_seed=args.stochastic_random_seed,
+        real_qc_subset=args.real_qc_subset,
+        real_qc_encoded_clusters_location=args.real_qc_encoded_clusters_location,
+        real_qc_precomputed_ev_data_location=args.real_qc_precomputed_ev_data_location,
+        real_qc_precomputed_ev_metadata_location=args.real_qc_precomputed_ev_metadata_location,
+        real_qc_num_selected_clusters=args.real_qc_num_selected_clusters,
+        real_qc_num_shots=args.real_qc_num_shots,
+        real_qc_train_usable_indices_location=args.real_qc_train_usable_indices_location,
+        real_qc_val_usable_indices_location=args.real_qc_val_usable_indices_location,
+        real_qc_test_usable_indices_location=args.real_qc_test_usable_indices_location,
+        real_qc_train_compact_cluster_map_location=args.real_qc_train_compact_cluster_map_location,
+        real_qc_val_compact_cluster_map_location=args.real_qc_val_compact_cluster_map_location,
+        real_qc_test_compact_cluster_map_location=args.real_qc_test_compact_cluster_map_location,
     )
 
     # ------------------------- Training ------------------------ #
