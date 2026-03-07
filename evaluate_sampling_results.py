@@ -1,6 +1,7 @@
 import torch
 from torch.utils.data import DataLoader
 import argparse
+from pathlib import Path
 
 import numpy as np
 import matplotlib.pyplot as plt
@@ -92,7 +93,74 @@ def evaluate_sampling_results(
     Returns:
         None, but plots the data
     """
+    stats = evaluate_model_by_shot(
+        model=model,
+        dataloader=dataloader,
+        shot_values=shot_values,
+        include_shot_feature=include_shot_feature,
+        has_variance_head=has_variance_head,
+        single_shot_value=single_shot_value,
+    )
 
+    sorted_shots = stats["sorted_shots"]
+    mean_mse = stats["mean_mse"]
+    std_mse = stats["std_mse"]
+
+    if has_variance_head:
+        mean_std = stats["mean_pred_std"]
+        std_std = stats["std_pred_std"]
+        fig, axes = plt.subplots(1, 2, figsize=(14, 5), sharex=True)
+    else:
+        fig, ax = plt.subplots(1, 1, figsize=(7, 5), sharex=True)
+        axes = [ax]
+
+    axes[0].errorbar(
+        sorted_shots,
+        mean_mse,
+        yerr=std_mse,
+        fmt='-o',
+        linewidth=2,
+        capsize=4,
+        elinewidth=1.5,
+        label='mean(MSE) ± std(MSE)',
+    )
+    axes[0].set_title("Average MSE vs Number of Shots")
+    axes[0].set_xlabel("Number of shots")
+    axes[0].set_ylabel("MSE")
+    axes[0].set_xscale("log", base=2)
+    axes[0].set_xticks(sorted_shots)
+    axes[0].set_xticklabels([str(int(s)) for s in sorted_shots])
+    axes[0].grid(True, alpha=0.3)
+    axes[0].legend(loc="best")
+
+    if has_variance_head:
+        axes[1].plot(sorted_shots, mean_std, marker='o', linewidth=2, color='tab:orange')
+        axes[1].fill_between(sorted_shots, mean_std - std_std, mean_std + std_std,
+                             alpha=0.2, color='tab:orange')
+        axes[1].set_title("Average Predicted Std vs Number of Shots")
+        axes[1].set_xlabel("Number of shots")
+        axes[1].set_ylabel("Predicted std")
+        axes[1].set_xscale("log", base=2)
+        axes[1].set_xticks(sorted_shots)
+        axes[1].set_xticklabels([str(int(s)) for s in sorted_shots])
+        axes[1].grid(True, alpha=0.3)
+
+    plt.tight_layout()
+    plt.show()
+
+    os.makedirs("evaluation_results", exist_ok=True)
+    fig.savefig(f"evaluation_results/{name}.png")
+
+
+def evaluate_model_by_shot(
+        model,
+        dataloader,
+        shot_values,
+        include_shot_feature,
+        has_variance_head,
+        single_shot_value=None,
+):
+    """Compute per-shot MSE statistics (and predicted std stats when available)."""
     # Keep per-shot metrics so we can average across all examples at each shot count.
     mse_by_shots = {}
     std_by_shots = {} if has_variance_head else None
@@ -138,56 +206,67 @@ def evaluate_sampling_results(
                     std_by_shots.setdefault(shots_i, []).append(float(std_i))
 
     if not mse_by_shots:
-        print("No samples found in dataloader.")
-        return
+        raise RuntimeError("No samples found in dataloader.")
 
     sorted_shots = np.array(sorted(mse_by_shots.keys()))
     mean_mse = np.array([np.mean(mse_by_shots[s]) for s in sorted_shots])
     std_mse = np.array([np.std(mse_by_shots[s]) for s in sorted_shots])
 
+    result = {
+        "sorted_shots": sorted_shots,
+        "mean_mse": mean_mse,
+        "std_mse": std_mse,
+    }
     if has_variance_head:
-        mean_std = np.array([np.mean(std_by_shots[s]) for s in sorted_shots])
-        std_std = np.array([np.std(std_by_shots[s]) for s in sorted_shots])
-        fig, axes = plt.subplots(1, 2, figsize=(14, 5), sharex=True)
-    else:
-        fig, ax = plt.subplots(1, 1, figsize=(7, 5), sharex=True)
-        axes = [ax]
+        result["mean_pred_std"] = np.array([np.mean(std_by_shots[s]) for s in sorted_shots])
+        result["std_pred_std"] = np.array([np.std(std_by_shots[s]) for s in sorted_shots])
+    return result
 
-    axes[0].errorbar(
-        sorted_shots,
-        mean_mse,
-        yerr=std_mse,
-        fmt='-o',
-        linewidth=2,
-        capsize=4,
-        elinewidth=1.5,
-        label='mean(MSE) ± std(MSE)',
-    )
-    axes[0].set_title("Average MSE vs Number of Shots")
-    axes[0].set_xlabel("Number of shots")
-    axes[0].set_ylabel("MSE")
-    axes[0].set_xscale("log", base=2)
-    axes[0].set_xticks(sorted_shots)
-    axes[0].set_xticklabels([str(int(s)) for s in sorted_shots])
-    axes[0].grid(True, alpha=0.3)
-    axes[0].legend(loc="best")
 
-    if has_variance_head:
-        axes[1].plot(sorted_shots, mean_std, marker='o', linewidth=2, color='tab:orange')
-        axes[1].fill_between(sorted_shots, mean_std - std_std, mean_std + std_std,
-                             alpha=0.2, color='tab:orange')
-        axes[1].set_title("Average Predicted Std vs Number of Shots")
-        axes[1].set_xlabel("Number of shots")
-        axes[1].set_ylabel("Predicted std")
-        axes[1].set_xscale("log", base=2)
-        axes[1].set_xticks(sorted_shots)
-        axes[1].set_xticklabels([str(int(s)) for s in sorted_shots])
-        axes[1].grid(True, alpha=0.3)
+def evaluate_multiple_models_sampling_results(
+        models_with_labels,
+        dataloader,
+        name,
+        shot_values,
+        include_shot_feature,
+        has_variance_head,
+        single_shot_value=None,
+):
+    """
+    Evaluate multiple models and overlay MSE error-bar curves on one plot.
+    """
+    os.makedirs("evaluation_results", exist_ok=True)
+    fig, ax = plt.subplots(1, 1, figsize=(8, 6), sharex=True)
+
+    for model, label in models_with_labels:
+        stats = evaluate_model_by_shot(
+            model=model,
+            dataloader=dataloader,
+            shot_values=shot_values,
+            include_shot_feature=include_shot_feature,
+            has_variance_head=has_variance_head,
+            single_shot_value=single_shot_value,
+        )
+        ax.plot(
+            stats["sorted_shots"],
+            stats["mean_mse"],
+            '-o',
+            linewidth=2,
+            label=label,
+        )
+
+    all_shots = np.array(sorted(set(int(s) for s in shot_values)))
+    ax.set_title("Average MSE vs Number of Shots (Model Comparison)")
+    ax.set_xlabel("Number of shots")
+    ax.set_ylabel("MSE")
+    ax.set_xscale("log", base=2)
+    ax.set_xticks(all_shots)
+    ax.set_xticklabels([str(int(s)) for s in all_shots])
+    ax.grid(True, alpha=0.3)
+    ax.legend(loc="best")
 
     plt.tight_layout()
     plt.show()
-
-    os.makedirs("evaluation_results", exist_ok=True)
     fig.savefig(f"evaluation_results/{name}.png")
 
 
@@ -199,6 +278,20 @@ def _build_arg_parser():
         "--model-path",
         type=str,
         default="./models/lstm_quantum_kmeans_curriculum_shots_frozen_best.pth",
+    )
+    parser.add_argument(
+        "--model-paths",
+        type=str,
+        nargs="+",
+        default=None,
+        help="Optional list of model checkpoints to compare on the same plot.",
+    )
+    parser.add_argument(
+        "--model-labels",
+        type=str,
+        nargs="+",
+        default=None,
+        help="Optional labels corresponding to --model-paths (same length).",
     )
     parser.add_argument(
         "--multishot-ev-metadata-location",
@@ -268,17 +361,6 @@ if __name__ == '__main__':
     num_parameters = int(
         args.num_parameters) if args.num_parameters is not None else inferred_num_parameters
 
-    model = MeltpoolLSTM(
-        num_parameters=num_parameters,
-        latent_vec_dim=args.latent_dim,
-        hidden_size=args.hidden_size,
-        num_layers=args.num_layers,
-        uncertainty_estimation=bool(args.has_variance_head),
-        precomputed_data=False,
-    )
-    load_model(model, args.model_path)
-    model.to(DEVICE)
-
     dataset = KMeansMultiShotMeltpoolDataset(
         shot_values=args.shot_values,
         target_latent_vectors_location=args.target_latent_vectors_location,
@@ -307,13 +389,46 @@ if __name__ == '__main__':
     # )
 
     dataloader = DataLoader(dataset, batch_size=args.batch_size, shuffle=False)
+    shot_values = [int(s) for s in args.shot_values]
 
-    evaluate_sampling_results(
-        model=model,
-        dataloader=dataloader,
-        name=args.eval_name,
-        shot_values=[int(s) for s in args.shot_values],
-        include_shot_feature=bool(args.include_shot_feature),
-        has_variance_head=bool(args.has_variance_head),
-        single_shot_value=args.single_shot_value,
-    )
+    model_paths = args.model_paths if args.model_paths else [args.model_path]
+    model_labels = args.model_labels
+    if model_labels is not None and len(model_labels) != len(model_paths):
+        raise ValueError("--model-labels length must match --model-paths length.")
+    if model_labels is None:
+        model_labels = [Path(p).stem for p in model_paths]
+
+    models_with_labels = []
+    for path, label in zip(model_paths, model_labels):
+        model_i = MeltpoolLSTM(
+            num_parameters=num_parameters,
+            latent_vec_dim=args.latent_dim,
+            hidden_size=args.hidden_size,
+            num_layers=args.num_layers,
+            uncertainty_estimation=bool(args.has_variance_head),
+            precomputed_data=False,
+        )
+        load_model(model_i, path)
+        model_i.to(DEVICE)
+        models_with_labels.append((model_i, label))
+
+    if len(models_with_labels) == 1:
+        evaluate_sampling_results(
+            model=models_with_labels[0][0],
+            dataloader=dataloader,
+            name=args.eval_name,
+            shot_values=shot_values,
+            include_shot_feature=bool(args.include_shot_feature),
+            has_variance_head=bool(args.has_variance_head),
+            single_shot_value=args.single_shot_value,
+        )
+    else:
+        evaluate_multiple_models_sampling_results(
+            models_with_labels=models_with_labels,
+            dataloader=dataloader,
+            name=args.eval_name,
+            shot_values=shot_values,
+            include_shot_feature=bool(args.include_shot_feature),
+            has_variance_head=bool(args.has_variance_head),
+            single_shot_value=args.single_shot_value,
+        )
