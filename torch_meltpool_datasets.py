@@ -284,6 +284,17 @@ class KMeansMeltpoolDataset(Dataset):
 
         np.random.seed(42)
 
+        base_feature_dim = (
+            len(self.observables) if self.sampled else int(self.encoded_clusters.shape[-1])
+        )
+        print(
+            "[KMeansMeltpoolDataset] "
+            f"mode={'sampled' if self.sampled else 'estimator'}, "
+            f"clusters={self.num_clusters}, samples={self.num_samples}, "
+            f"rows={self.num_samples * self.prev_time_steps}, prev_time_steps={self.prev_time_steps}, "
+            f"features={base_feature_dim}, target_image={self.target_image}"
+        )
+
     def __len__(self):
         """
         Returns the length of the dataset
@@ -468,6 +479,14 @@ class KMeansMultiShotMeltpoolDataset(Dataset):
         )
         self.target_latent_vectors = torch.load(target_latent_vectors_location, map_location="cpu")
 
+        print(
+            "[KMeansMultiShotMeltpoolDataset] "
+            f"mode=precomputed_ev, samples={self.num_samples}, expanded_samples={self.num_expanded_samples}, "
+            f"rows={self.num_expanded_samples * self.prev_time_steps}, clusters={self.num_clusters}, "
+            f"shots={self.shot_values}, features={self.num_features} (base={self.base_feature_dim}, "
+            f"shot_feature={self.include_shot_feature})"
+        )
+
     def __len__(self):
         return self.num_expanded_samples
 
@@ -583,6 +602,7 @@ class KMeansRealQuantumSubsetDataset(Dataset):
                 precomputed_cluster_ev_data_location is not None
                 or precomputed_cluster_ev_metadata_location is not None
         ):
+            self.feature_source_mode = "precomputed_ev"
             inferred_clusters = None
             inferred_features = None
             resolved_data_path = precomputed_cluster_ev_data_location
@@ -640,7 +660,9 @@ class KMeansRealQuantumSubsetDataset(Dataset):
                 mode="r",
                 shape=(self.num_selected_clusters, self.base_feature_dim),
             )
+            self.feature_source_path = str(Path(resolved_data_path).resolve())
         else:
+            self.feature_source_mode = "on_the_fly_counts"
             if encoded_clusters_location is None:
                 raise ValueError(
                     "Provide either precomputed_cluster_ev_data_location or encoded_clusters_location."
@@ -659,6 +681,7 @@ class KMeansRealQuantumSubsetDataset(Dataset):
                 mode="r",
                 shape=(self.num_selected_clusters, 3, 2 ** self.num_qubits),
             )
+            self.feature_source_path = str(Path(encoded_clusters_location).resolve())
 
         self.usable_sample_indices = np.load(usable_sample_indices_location).astype(np.int64,
                                                                                     copy=False)
@@ -697,6 +720,22 @@ class KMeansRealQuantumSubsetDataset(Dataset):
                 transforms.Resize((128, 128)),
                 transforms.ToTensor()
             ])
+
+        # One-time runtime summary so training logs clearly show what real-QC dataset is used.
+        total_sequence_rows = self.num_samples * self.prev_time_steps
+        source_label = (
+            Path(precomputed_cluster_ev_metadata_location).name
+            if precomputed_cluster_ev_metadata_location is not None
+            else Path(self.feature_source_path).name
+        )
+        print(
+            "[KMeansRealQuantumSubsetDataset] "
+            f"mode={self.feature_source_mode}, source={source_label}, "
+            f"selected_clusters={self.num_selected_clusters}, samples={self.num_samples}, "
+            f"rows={total_sequence_rows}, prev_time_steps={self.prev_time_steps}, "
+            f"features={self.num_features} (base={self.base_feature_dim}, "
+            f"shot_feature={self.include_shot_feature}), shots={self.num_shots}"
+        )
 
     def __len__(self):
         return self.num_samples
@@ -840,6 +879,13 @@ class KMeansStochasticShotMeltpoolDataset(Dataset):
         )
         self.target_latent_vectors = torch.load(target_latent_vectors_location, map_location="cpu")
 
+        print(
+            "[KMeansStochasticShotMeltpoolDataset] "
+            f"mode=stochastic_resample, samples={self.num_samples}, expanded_samples={self.num_expanded_samples}, "
+            f"rows={self.num_expanded_samples * self.prev_time_steps}, clusters={self.num_clusters}, "
+            f"full_shots={self.full_shots}, shots={self.shot_values}, features={self.num_features}"
+        )
+
     def __len__(self):
         return self.num_expanded_samples
 
@@ -954,6 +1000,13 @@ class KMeansPrecomputedDataset(Dataset):
         )
 
         self.target_latent_vectors = torch.load(target_latent_vectors_location, map_location="cpu")
+
+        print(
+            "[KMeansPrecomputedDataset] "
+            f"samples={self.shape[0]}, rows={self.shape[0] * self.shape[1]}, "
+            f"prev_time_steps={self.shape[1]}, features={self.shape[2]}, "
+            f"data={Path(self.data_location).name}, metadata={Path(metadata_location).name}"
+        )
 
     def __len__(self):
         return self.shape[0]
