@@ -1,5 +1,5 @@
 import torch
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, Subset
 import torch.nn as nn
 from torch.utils.tensorboard import SummaryWriter
 
@@ -7,6 +7,8 @@ import tqdm
 import numpy as np
 import matplotlib.pyplot as plt
 import argparse
+import json
+from pathlib import Path
 
 from autoencoder import ConvAutoencoder
 from torch_meltpool_datasets import (MeltpoolDataset, KMeansMeltpoolDataset,
@@ -944,6 +946,52 @@ def build_dataloader(dataset, batch_size, shuffle, num_workers=0, pin_memory=Tru
     return DataLoader(**loader_kwargs)
 
 
+def _resolve_subset_indices_from_metadata(subset_metadata_location):
+    metadata_path = Path(subset_metadata_location).resolve()
+    if not metadata_path.exists():
+        raise FileNotFoundError(f"Subset metadata file not found: {metadata_path}")
+    with open(metadata_path, "r", encoding="utf-8") as f:
+        metadata = json.load(f)
+
+    splits = metadata.get("splits")
+    if not isinstance(splits, dict):
+        raise ValueError("Subset metadata must include a top-level 'splits' object.")
+
+    resolved = {}
+    metadata_dir = metadata_path.parent
+    for split in ("train", "val", "test"):
+        split_info = splits.get(split, {})
+        rel_path = split_info.get("usable_sample_indices_path")
+        if not rel_path:
+            raise ValueError(
+                f"Subset metadata is missing splits.{split}.usable_sample_indices_path."
+            )
+        resolved[split] = str((metadata_dir / rel_path).resolve())
+    return resolved
+
+
+def _load_subset_indices(indices_location, split_name):
+    arr = np.load(indices_location)
+    if arr.ndim != 1:
+        raise ValueError(f"{split_name} subset indices must be 1D, got shape {arr.shape}.")
+    arr = arr.astype(np.int64, copy=False)
+    if arr.size > 0 and int(arr.min()) < 0:
+        raise ValueError(f"{split_name} subset indices contain negative values.")
+    return arr
+
+
+def _apply_subset_indices(dataset, indices, split_name):
+    dataset_len = len(dataset)
+    if indices.size == 0:
+        raise ValueError(f"{split_name} subset indices are empty.")
+    if int(indices.max()) >= dataset_len:
+        raise ValueError(
+            f"{split_name} subset indices out of bounds: max index {int(indices.max())}, "
+            f"dataset length {dataset_len}."
+        )
+    return Subset(dataset, indices.tolist())
+
+
 if __name__ == "__main__":
 
     # Use argparse for choosing classical or quantum
@@ -1060,6 +1108,18 @@ if __name__ == "__main__":
     parser.add_argument('--real-qc-test-compact-cluster-map-location', type=str,
                         default="./process_parameters/quantum_data/compact_cluster_map_test.mmap")
     parser.add_argument(
+        "--subset-metadata-location",
+        type=str,
+        default=None,
+        help=(
+            "Optional real_qc_subset_metadata.json used to auto-resolve subset usable indices "
+            "for train/val/test."
+        ),
+    )
+    parser.add_argument("--subset-train-indices-location", type=str, default=None)
+    parser.add_argument("--subset-val-indices-location", type=str, default=None)
+    parser.add_argument("--subset-test-indices-location", type=str, default=None)
+    parser.add_argument(
         '--save-every-steps',
         type=int,
         default=0,
@@ -1132,6 +1192,49 @@ if __name__ == "__main__":
             )
         if args.real_qc_num_shots <= 0:
             raise ValueError("--real-qc-num-shots must be > 0.")
+
+    if args.subset_metadata_location is not None:
+        resolved_subset = _resolve_subset_indices_from_metadata(args.subset_metadata_location)
+        if args.subset_train_indices_location is None:
+            args.subset_train_indices_location = resolved_subset["train"]
+        if args.subset_val_indices_location is None:
+            args.subset_val_indices_location = resolved_subset["val"]
+        if args.subset_test_indices_location is None:
+            args.subset_test_indices_location = resolved_subset["test"]
+
+    subset_requested = any([
+        args.subset_train_indices_location,
+        args.subset_val_indices_location,
+        args.subset_test_indices_location,
+    ])
+    if subset_requested:
+        subset_required = {
+            "--subset-train-indices-location": args.subset_train_indices_location,
+            "--subset-val-indices-location": args.subset_val_indices_location,
+            "--subset-test-indices-location": args.subset_test_indices_location,
+        }
+        subset_missing = [k for k, v in subset_required.items() if v is None]
+        if subset_missing:
+            raise ValueError(
+                f"Subset filtering requires all split files: {subset_missing}"
+            )
+        supported_subset_mode = (
+                (args.dataset == "classical")
+                or (
+                        args.dataset == "quantum"
+                        and args.kmeans
+                        and (not args.uncertainty)
+                        and (not args.precomputed)
+                        and (not args.real_qc_subset)
+                        and (not args.stochastic_shot_resample)
+                        and (not args.shot_values)
+                )
+        )
+        if not supported_subset_mode:
+            raise ValueError(
+                "Subset filtering is currently supported only for classical training and "
+                "quantum+kmeans estimator training (no uncertainty/shot-cycling/real-qc-subset)."
+            )
 
     # Hyperparameters
     latent_dim = 512  # Dimension of the target latent vector
@@ -1245,6 +1348,33 @@ if __name__ == "__main__":
         real_qc_val_compact_cluster_map_location=args.real_qc_val_compact_cluster_map_location,
         real_qc_test_compact_cluster_map_location=args.real_qc_test_compact_cluster_map_location,
     )
+
+    if subset_requested:
+        orig_train_len = len(train_dataset)
+        orig_val_len = len(val_dataset)
+        orig_test_len = len(test_dataset)
+
+        train_subset_idx = _load_subset_indices(args.subset_train_indices_location, "train")
+        val_subset_idx = _load_subset_indices(args.subset_val_indices_location, "val")
+        test_subset_idx = _load_subset_indices(args.subset_test_indices_location, "test")
+
+        train_dataset = _apply_subset_indices(train_dataset, train_subset_idx, "train")
+        val_dataset = _apply_subset_indices(val_dataset, val_subset_idx, "val")
+        test_dataset = _apply_subset_indices(test_dataset, test_subset_idx, "test")
+
+        print("[SubsetFilter] Applied subset indices to all splits:")
+        print(
+            f"  train: {orig_train_len} -> {len(train_dataset)} "
+            f"({args.subset_train_indices_location})"
+        )
+        print(
+            f"  val:   {orig_val_len} -> {len(val_dataset)} "
+            f"({args.subset_val_indices_location})"
+        )
+        print(
+            f"  test:  {orig_test_len} -> {len(test_dataset)} "
+            f"({args.subset_test_indices_location})"
+        )
 
     # ------------------------- Training ------------------------ #
     if not args.test_only:
