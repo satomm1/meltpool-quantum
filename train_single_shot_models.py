@@ -35,6 +35,13 @@ def _build_arg_parser():
         type=str,
         default="process_parameters/test_latent_vectors.pt",
     )
+    parser.add_argument("--meltpool-dir", type=str, default="../processed_images")
+    parser.add_argument("--train-layer-img-map-location", type=str,
+                        default="./process_parameters/train_layer_img_map_subsetiso10.pkl")
+    parser.add_argument("--val-layer-img-map-location", type=str,
+                        default="./process_parameters/val_layer_img_map_subsetiso10.pkl")
+    parser.add_argument("--test-layer-img-map-location", type=str,
+                        default="./process_parameters/test_layer_img_map_subsetiso10.pkl")
     parser.add_argument("--train-index-location", type=str,
                         default="process_parameters/train_data_index_map.pkl")
     parser.add_argument("--val-index-location", type=str,
@@ -68,6 +75,17 @@ def _build_arg_parser():
     parser.add_argument("--no-pin-memory", action="store_true")
     parser.add_argument("--save-every-steps", type=int, default=0)
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument(
+        "--fine-tune",
+        action="store_true",
+        help="Fine-tune with decoder in image space (target is final meltpool image).",
+    )
+    parser.add_argument(
+        "--autoencoder-model-path",
+        type=str,
+        default=None,
+        help="Optional override path for initializing autoencoder decoder weights.",
+    )
 
     parser.add_argument("--run-prefix", type=str, default="lstm_quantum_kmeans_single_shot")
     parser.add_argument(
@@ -75,6 +93,12 @@ def _build_arg_parser():
         type=str,
         default=None,
         help="Optional path to initialize each shot model from existing weights.",
+    )
+    parser.add_argument(
+        "--start-from-autoencoder",
+        type=str,
+        default=None,
+        help="Optional path to initialize each shot autoencoder before fine-tune.",
     )
     return parser
 
@@ -84,6 +108,8 @@ def _make_dataset(
         target_latent_vectors_location: str,
         index_location: str,
         cluster_map_location: str,
+        target_image: bool,
+        layer_img_num_file: str,
         args,
 ):
     return KMeansMultiShotMeltpoolDataset(
@@ -94,6 +120,9 @@ def _make_dataset(
         precomputed_cluster_ev_metadata_location=args.multishot_ev_metadata_location,
         precomputed_cluster_ev_data_location=args.multishot_ev_data_location,
         include_shot_feature=False,
+        target_image=target_image,
+        layer_img_num_file=layer_img_num_file,
+        meltpool_dir=args.meltpool_dir,
         prev_time_steps=args.prev_time_steps,
         num_qubits=args.num_qubits,
         num_clusters=args.num_clusters,
@@ -115,6 +144,8 @@ def main():
             target_latent_vectors_location=args.train_target_latent_vectors_location,
             index_location=args.train_index_location,
             cluster_map_location=args.train_cluster_map_location,
+            target_image=bool(args.fine_tune),
+            layer_img_num_file=args.train_layer_img_map_location,
             args=args,
         )
         val_dataset = _make_dataset(
@@ -122,6 +153,8 @@ def main():
             target_latent_vectors_location=args.val_target_latent_vectors_location,
             index_location=args.val_index_location,
             cluster_map_location=args.val_cluster_map_location,
+            target_image=bool(args.fine_tune),
+            layer_img_num_file=args.val_layer_img_map_location,
             args=args,
         )
         test_dataset = _make_dataset(
@@ -129,6 +162,8 @@ def main():
             target_latent_vectors_location=args.test_target_latent_vectors_location,
             index_location=args.test_index_location,
             cluster_map_location=args.test_cluster_map_location,
+            target_image=bool(args.fine_tune),
+            layer_img_num_file=args.test_layer_img_map_location,
             args=args,
         )
 
@@ -158,7 +193,7 @@ def main():
         )
 
         # No uncertainty input; no shot feature included -> 3*(10+1)=33.
-        model, _ = get_model(
+        model, autoencoder = get_model(
             nn_type="lstm",
             num_parameters=33,
             latent_dim=args.latent_dim,
@@ -166,14 +201,25 @@ def main():
             num_layers=args.num_layers,
             drop_prob=0.2,
             uncertainty=False,
-            fine_tune=False,
+            fine_tune=bool(args.fine_tune),
             model_name=f"{args.run_prefix}_{shot}shots",
             precomputed_data=False,
         )
         if args.start_from_model:
             load_model(model, args.start_from_model)
+        if args.fine_tune:
+            if args.autoencoder_model_path:
+                load_model(autoencoder, args.autoencoder_model_path)
+            if args.start_from_autoencoder:
+                load_model(autoencoder, args.start_from_autoencoder)
 
-        optimizer = torch.optim.Adam(model.parameters(), lr=args.lr)
+        if args.fine_tune:
+            optimizer = torch.optim.Adam(
+                list(model.parameters()) + list(autoencoder.parameters()),
+                lr=args.lr,
+            )
+        else:
+            optimizer = torch.optim.Adam(model.parameters(), lr=args.lr)
         criterion = nn.MSELoss()
 
         best_model_path = f"models/{args.run_prefix}_{shot}shots_best.pth"
@@ -192,8 +238,8 @@ def main():
             best_model_path=best_model_path,
             log_dir=f"runs/{args.run_prefix}_{shot}shots",
             uncertainty=False,
-            fine_tune=False,
-            autoencoder=None,
+            fine_tune=bool(args.fine_tune),
+            autoencoder=autoencoder if args.fine_tune else None,
             precomputed_data=False,
             save_every_steps=args.save_every_steps,
             interim_model_path=interim_path,
@@ -203,15 +249,23 @@ def main():
         model.load_state_dict(torch.load(best_model_path, map_location=DEVICE))
         model.to(DEVICE)
         model.eval()
+        if args.fine_tune:
+            autoencoder_path = best_model_path.replace(".pth", "_autoencoder.pth")
+            load_model(autoencoder, autoencoder_path)
+            autoencoder.to(DEVICE)
+            autoencoder.eval()
         test_loss = 0.0
         with torch.no_grad():
             for pp, target in test_loader:
                 pp = pp.to(DEVICE)
                 target = target.to(DEVICE)
                 pred = model(pp)
+                if args.fine_tune:
+                    pred = autoencoder.decode(pred)
                 test_loss += criterion(pred, target).item()
         test_loss /= max(1, len(test_loader))
-        print(f"[{shot} shots] test MSE: {test_loss:.6f}")
+        suffix = " (image-space fine-tune)" if args.fine_tune else ""
+        print(f"[{shot} shots] test MSE{suffix}: {test_loss:.6f}")
 
 
 if __name__ == "__main__":
