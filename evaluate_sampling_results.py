@@ -8,6 +8,7 @@ import matplotlib.pyplot as plt
 import tqdm
 import os
 
+from autoencoder import ConvAutoencoder
 from torch_meltpool_datasets import KMeansMultiShotMeltpoolDataset, \
     KMeansStochasticShotMeltpoolDataset
 from meltpool_predictor import MeltpoolLSTM
@@ -74,11 +75,13 @@ def _resolve_batch_shots(
 
 def evaluate_sampling_results(
         model,
+        autoencoder,
         dataloader,
         name,
         shot_values,
         include_shot_feature,
         has_variance_head,
+        fine_tune_eval=False,
         single_shot_value=None,
 ):
     """
@@ -95,10 +98,12 @@ def evaluate_sampling_results(
     """
     stats = evaluate_model_by_shot(
         model=model,
+        autoencoder=autoencoder,
         dataloader=dataloader,
         shot_values=shot_values,
         include_shot_feature=include_shot_feature,
         has_variance_head=has_variance_head,
+        fine_tune_eval=fine_tune_eval,
         single_shot_value=single_shot_value,
     )
 
@@ -154,10 +159,12 @@ def evaluate_sampling_results(
 
 def evaluate_model_by_shot(
         model,
+        autoencoder,
         dataloader,
         shot_values,
         include_shot_feature,
         has_variance_head,
+        fine_tune_eval=False,
         single_shot_value=None,
 ):
     """Compute per-shot MSE statistics (and predicted std stats when available)."""
@@ -166,6 +173,10 @@ def evaluate_model_by_shot(
     std_by_shots = {} if has_variance_head else None
 
     model.eval()
+    if fine_tune_eval:
+        if autoencoder is None:
+            raise ValueError("fine_tune_eval=True requires a loaded autoencoder.")
+        autoencoder.eval()
     num_seen = 0
     with torch.no_grad():
         for batch in tqdm.tqdm(dataloader, desc="Evaluating sampling results"):
@@ -181,7 +192,11 @@ def evaluate_model_by_shot(
                 std = torch.sqrt(var).mean(dim=1).cpu().numpy()
             else:
                 mean = outputs
-            mse = torch.mean((mean - target) ** 2, dim=1).cpu().numpy()
+            if fine_tune_eval:
+                decoded = autoencoder.decode(mean)
+                mse = torch.mean((decoded - target) ** 2, dim=(1, 2, 3)).cpu().numpy()
+            else:
+                mse = torch.mean((mean - target) ** 2, dim=1).cpu().numpy()
 
             num_shots = _resolve_batch_shots(
                 pp=pp,
@@ -230,6 +245,7 @@ def evaluate_multiple_models_sampling_results(
         shot_values,
         include_shot_feature,
         has_variance_head,
+        fine_tune_eval=False,
         single_shot_value=None,
 ):
     """
@@ -238,13 +254,15 @@ def evaluate_multiple_models_sampling_results(
     os.makedirs("evaluation_results", exist_ok=True)
     fig, ax = plt.subplots(1, 1, figsize=(8, 6), sharex=True)
 
-    for model, label in models_with_labels:
+    for model, autoencoder, label in models_with_labels:
         stats = evaluate_model_by_shot(
             model=model,
+            autoencoder=autoencoder,
             dataloader=dataloader,
             shot_values=shot_values,
             include_shot_feature=include_shot_feature,
             has_variance_head=has_variance_head,
+            fine_tune_eval=fine_tune_eval,
             single_shot_value=single_shot_value,
         )
         ax.plot(
@@ -294,6 +312,33 @@ def _build_arg_parser():
         help="Optional labels corresponding to --model-paths (same length).",
     )
     parser.add_argument(
+        "--fine-tune-eval",
+        action="store_true",
+        help=(
+            "Evaluate in image space by decoding model outputs with a fine-tuned autoencoder "
+            "and comparing against target meltpool images."
+        ),
+    )
+    parser.add_argument(
+        "--autoencoder-model-path",
+        type=str,
+        default=None,
+        help=(
+            "Autoencoder checkpoint path for fine-tune eval. If omitted, inferred as "
+            "<model-path>_autoencoder.pth."
+        ),
+    )
+    parser.add_argument(
+        "--autoencoder-model-paths",
+        type=str,
+        nargs="+",
+        default=None,
+        help=(
+            "Optional list of autoencoder checkpoints aligned with --model-paths for "
+            "multi-model fine-tune evaluation."
+        ),
+    )
+    parser.add_argument(
         "--multishot-ev-metadata-location",
         type=str,
         required=True,
@@ -310,6 +355,18 @@ def _build_arg_parser():
         "--target-latent-vectors-location",
         type=str,
         default="./process_parameters/test_latent_vectors.pt",
+    )
+    parser.add_argument(
+        "--layer-img-map-location",
+        type=str,
+        default="./process_parameters/test_layer_img_map_subsetiso10.pkl",
+        help="Required for --fine-tune-eval so dataset can load target images.",
+    )
+    parser.add_argument(
+        "--meltpool-dir",
+        type=str,
+        default="../processed_images",
+        help="Root meltpool image directory used when --fine-tune-eval is set.",
     )
     parser.add_argument(
         "--index-location",
@@ -369,6 +426,9 @@ if __name__ == '__main__':
         precomputed_cluster_ev_metadata_location=args.multishot_ev_metadata_location,
         precomputed_cluster_ev_data_location=args.multishot_ev_data_location,
         include_shot_feature=bool(args.include_shot_feature),
+        target_image=bool(args.fine_tune_eval),
+        layer_img_num_file=args.layer_img_map_location if args.fine_tune_eval else None,
+        meltpool_dir=args.meltpool_dir if args.fine_tune_eval else None,
         prev_time_steps=args.prev_time_steps,
         num_qubits=args.num_qubits,
         num_clusters=args.num_clusters,
@@ -397,9 +457,12 @@ if __name__ == '__main__':
         raise ValueError("--model-labels length must match --model-paths length.")
     if model_labels is None:
         model_labels = [Path(p).stem for p in model_paths]
+    if args.autoencoder_model_paths is not None and len(args.autoencoder_model_paths) != len(
+            model_paths):
+        raise ValueError("--autoencoder-model-paths length must match --model-paths length.")
 
     models_with_labels = []
-    for path, label in zip(model_paths, model_labels):
+    for i, (path, label) in enumerate(zip(model_paths, model_labels)):
         model_i = MeltpoolLSTM(
             num_parameters=num_parameters,
             latent_vec_dim=args.latent_dim,
@@ -410,7 +473,18 @@ if __name__ == '__main__':
         )
         load_model(model_i, path)
         model_i.to(DEVICE)
-        models_with_labels.append((model_i, label))
+        autoencoder_i = None
+        if args.fine_tune_eval:
+            autoencoder_i = ConvAutoencoder(in_channels=1, latent_dim=args.latent_dim)
+            if args.autoencoder_model_paths is not None:
+                auto_path = args.autoencoder_model_paths[i]
+            elif args.autoencoder_model_path is not None:
+                auto_path = args.autoencoder_model_path
+            else:
+                auto_path = path.replace(".pth", "_autoencoder.pth")
+            load_model(autoencoder_i, auto_path)
+            autoencoder_i.to(DEVICE)
+        models_with_labels.append((model_i, autoencoder_i, label))
 
     if len(models_with_labels) == 1:
         evaluate_sampling_results(
@@ -420,6 +494,8 @@ if __name__ == '__main__':
             shot_values=shot_values,
             include_shot_feature=bool(args.include_shot_feature),
             has_variance_head=bool(args.has_variance_head),
+            fine_tune_eval=bool(args.fine_tune_eval),
+            autoencoder=models_with_labels[0][1],
             single_shot_value=args.single_shot_value,
         )
     else:
@@ -430,5 +506,6 @@ if __name__ == '__main__':
             shot_values=shot_values,
             include_shot_feature=bool(args.include_shot_feature),
             has_variance_head=bool(args.has_variance_head),
+            fine_tune_eval=bool(args.fine_tune_eval),
             single_shot_value=args.single_shot_value,
         )
