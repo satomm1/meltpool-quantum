@@ -177,7 +177,10 @@ if __name__ == "__main__":
         meltpool_dir="../processed_images"
     )
     test_dataloader = torch.utils.data.DataLoader(test_dataset, batch_size=64, shuffle=False)
-    load_model(q_lstm_model, "models/q_lstm_kmeans_model.pth")
+    load_model(q_lstm_model,
+               "models/lstm_quantum_kmeans_50000_4layers256_0.001_1blocks_ft_best.pth")
+    load_model(trained_decoder,
+               "models/lstm_quantum_kmeans_50000_4layers256_0.001_1blocks_ft_best_autoencoder.pth")
     q_lstm_kmeans_metrics = evaluate_model(q_lstm_model, test_dataloader, trained_decoder)
 
     # ----- 4. Quantum FCNN -----
