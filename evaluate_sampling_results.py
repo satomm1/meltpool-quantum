@@ -420,9 +420,29 @@ def _build_arg_parser():
 if __name__ == '__main__':
     args = _build_arg_parser().parse_args()
 
+    if not args.fine_tune_eval and (
+            args.autoencoder_model_path is not None or args.autoencoder_model_paths is not None
+    ):
+        raise ValueError(
+            "--autoencoder-model-path/--autoencoder-model-paths require --fine-tune-eval."
+        )
+    if args.include_shot_feature and args.single_shot_value is not None:
+        raise ValueError(
+            "--single-shot-value should not be set when --include-shot-feature is enabled."
+        )
+
     inferred_num_parameters = 34 if args.include_shot_feature else 33
     num_parameters = int(
         args.num_parameters) if args.num_parameters is not None else inferred_num_parameters
+    shot_conditioned_mse_mode = bool(args.include_shot_feature) and (
+        not bool(args.has_variance_head))
+    if shot_conditioned_mse_mode and num_parameters != 34:
+        raise ValueError(
+            "Shot-conditioned MSE evaluation expects 34 input features "
+            "(33 base + 1 normalized shot feature)."
+        )
+    if shot_conditioned_mse_mode:
+        print("Evaluation mode: shot-conditioned MSE (single latent head, shot feature enabled).")
 
     dataset = KMeansMultiShotMeltpoolDataset(
         shot_values=args.shot_values,
