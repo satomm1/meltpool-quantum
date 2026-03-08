@@ -274,18 +274,24 @@ def evaluate_multiple_models_sampling_results(
         )
 
     all_shots = np.array(sorted(set(int(s) for s in shot_values)))
-    ax.set_title("Average MSE vs Number of Shots")
-    ax.set_xlabel("Evaluation Measurement Shots")
-    ax.set_ylabel("MSE")
+    ax.set_title("Average MSE vs Number of Shots", fontsize=14)
+    ax.set_xlabel("Evaluation Measurement Shots", fontsize=12)
+    ax.set_ylabel("MSE", fontsize=12)
     ax.set_xscale("log", base=2)
     ax.set_xticks(all_shots)
     ax.set_xticklabels([str(int(s)) for s in all_shots])
+    ax.tick_params(axis='both', which='major', labelsize=12)
     ax.grid(True, alpha=0.3)
-    ax.legend(title="Training Measurement Shots", loc="best")
+    ax.legend(
+        title="Training Measurement Shots",
+        loc="best",
+        fontsize=12,
+        title_fontsize=12,
+    )
 
     plt.tight_layout()
     plt.show()
-    fig.savefig(f"evaluation_results/{name}.png")
+    fig.savefig(f"evaluation_results/{name}.png", dpi=400)
 
 
 def _build_arg_parser():
