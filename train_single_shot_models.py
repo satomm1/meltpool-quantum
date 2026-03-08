@@ -81,6 +81,15 @@ def _build_arg_parser():
         help="Fine-tune with decoder in image space (target is final meltpool image).",
     )
     parser.add_argument(
+        "--fine-tune-after-epochs",
+        type=int,
+        default=0,
+        help=(
+            "If > 0 with --fine-tune, first train in latent space for N epochs, then "
+            "switch to decoder image-space fine-tuning for the remaining epochs."
+        ),
+    )
+    parser.add_argument(
         "--autoencoder-model-path",
         type=str,
         default=None,
@@ -132,6 +141,19 @@ def _make_dataset(
 def main():
     args = _build_arg_parser().parse_args()
     torch.manual_seed(42)
+    if args.fine_tune_after_epochs < 0:
+        raise ValueError("--fine-tune-after-epochs must be >= 0.")
+    if args.fine_tune_after_epochs > 0 and not args.fine_tune:
+        raise ValueError("--fine-tune-after-epochs requires --fine-tune.")
+    if args.fine_tune and args.fine_tune_after_epochs >= args.num_epochs:
+        raise ValueError(
+            "--fine-tune-after-epochs must be < --num-epochs when --fine-tune is enabled."
+        )
+    if args.resume and args.fine_tune and args.fine_tune_after_epochs > 0:
+        raise ValueError(
+            "--resume is currently unsupported with two-stage single-shot training "
+            "(--fine-tune-after-epochs > 0)."
+        )
 
     for shot in args.shot_values:
         shot = int(shot)
@@ -213,37 +235,126 @@ def main():
             if args.start_from_autoencoder:
                 load_model(autoencoder, args.start_from_autoencoder)
 
-        if args.fine_tune:
-            optimizer = torch.optim.Adam(
-                list(model.parameters()) + list(autoencoder.parameters()),
-                lr=args.lr,
-            )
-        else:
-            optimizer = torch.optim.Adam(model.parameters(), lr=args.lr)
         criterion = nn.MSELoss()
 
         best_model_path = f"models/{args.run_prefix}_{shot}shots_best.pth"
         checkpoint_path = f"checkpoints/{args.run_prefix}_{shot}shots_checkpoint.pth"
         interim_path = f"models/{args.run_prefix}_{shot}shots_interim.pth"
+        if args.fine_tune and args.fine_tune_after_epochs > 0:
+            # Stage 1: latent-space training before switching to decoder fine-tuning.
+            print(
+                f"[{shot} shots] Stage 1/2: latent training for "
+                f"{args.fine_tune_after_epochs} epochs."
+            )
+            train_dataset_latent = _make_dataset(
+                shot_value=shot,
+                target_latent_vectors_location=args.train_target_latent_vectors_location,
+                index_location=args.train_index_location,
+                cluster_map_location=args.train_cluster_map_location,
+                target_image=False,
+                layer_img_num_file=args.train_layer_img_map_location,
+                args=args,
+            )
+            val_dataset_latent = _make_dataset(
+                shot_value=shot,
+                target_latent_vectors_location=args.val_target_latent_vectors_location,
+                index_location=args.val_index_location,
+                cluster_map_location=args.val_cluster_map_location,
+                target_image=False,
+                layer_img_num_file=args.val_layer_img_map_location,
+                args=args,
+            )
+            train_loader_latent = build_dataloader(
+                train_dataset_latent,
+                batch_size=args.batch_size,
+                shuffle=True,
+                num_workers=args.num_workers,
+                pin_memory=not args.no_pin_memory,
+                prefetch_factor=args.prefetch_factor,
+            )
+            val_loader_latent = build_dataloader(
+                val_dataset_latent,
+                batch_size=args.batch_size,
+                shuffle=False,
+                num_workers=args.num_workers,
+                pin_memory=not args.no_pin_memory,
+                prefetch_factor=args.prefetch_factor,
+            )
+            optimizer_stage1 = torch.optim.Adam(model.parameters(), lr=args.lr)
+            train_network(
+                model=model,
+                criterion=criterion,
+                optimizer=optimizer_stage1,
+                train_loader=train_loader_latent,
+                val_loader=val_loader_latent,
+                num_epochs=args.fine_tune_after_epochs,
+                start_from_checkpoint=False,
+                checkpoint_path=checkpoint_path.replace(".pth", "_stage1.pth"),
+                best_model_path=best_model_path.replace(".pth", "_stage1_best.pth"),
+                log_dir=f"runs/{args.run_prefix}_{shot}shots_stage1",
+                uncertainty=False,
+                fine_tune=False,
+                autoencoder=None,
+                precomputed_data=False,
+                save_every_steps=args.save_every_steps,
+                interim_model_path=interim_path.replace(".pth", "_stage1.pth"),
+            )
 
-        train_network(
-            model=model,
-            criterion=criterion,
-            optimizer=optimizer,
-            train_loader=train_loader,
-            val_loader=val_loader,
-            num_epochs=args.num_epochs,
-            start_from_checkpoint=args.resume,
-            checkpoint_path=checkpoint_path,
-            best_model_path=best_model_path,
-            log_dir=f"runs/{args.run_prefix}_{shot}shots",
-            uncertainty=False,
-            fine_tune=bool(args.fine_tune),
-            autoencoder=autoencoder if args.fine_tune else None,
-            precomputed_data=False,
-            save_every_steps=args.save_every_steps,
-            interim_model_path=interim_path,
-        )
+            # Stage 2: decoder image-space fine-tuning for remaining epochs.
+            stage2_epochs = args.num_epochs - args.fine_tune_after_epochs
+            print(
+                f"[{shot} shots] Stage 2/2: image-space fine-tuning for "
+                f"{stage2_epochs} epochs."
+            )
+            optimizer_stage2 = torch.optim.Adam(
+                list(model.parameters()) + list(autoencoder.parameters()),
+                lr=args.lr,
+            )
+            train_network(
+                model=model,
+                criterion=criterion,
+                optimizer=optimizer_stage2,
+                train_loader=train_loader,
+                val_loader=val_loader,
+                num_epochs=stage2_epochs,
+                start_from_checkpoint=False,
+                checkpoint_path=checkpoint_path,
+                best_model_path=best_model_path,
+                log_dir=f"runs/{args.run_prefix}_{shot}shots_stage2",
+                uncertainty=False,
+                fine_tune=True,
+                autoencoder=autoencoder,
+                precomputed_data=False,
+                save_every_steps=args.save_every_steps,
+                interim_model_path=interim_path,
+            )
+        else:
+            if args.fine_tune:
+                optimizer = torch.optim.Adam(
+                    list(model.parameters()) + list(autoencoder.parameters()),
+                    lr=args.lr,
+                )
+            else:
+                optimizer = torch.optim.Adam(model.parameters(), lr=args.lr)
+
+            train_network(
+                model=model,
+                criterion=criterion,
+                optimizer=optimizer,
+                train_loader=train_loader,
+                val_loader=val_loader,
+                num_epochs=args.num_epochs,
+                start_from_checkpoint=args.resume,
+                checkpoint_path=checkpoint_path,
+                best_model_path=best_model_path,
+                log_dir=f"runs/{args.run_prefix}_{shot}shots",
+                uncertainty=False,
+                fine_tune=bool(args.fine_tune),
+                autoencoder=autoencoder if args.fine_tune else None,
+                precomputed_data=False,
+                save_every_steps=args.save_every_steps,
+                interim_model_path=interim_path,
+            )
 
         # Quick final test print
         model.load_state_dict(torch.load(best_model_path, map_location=DEVICE))
