@@ -274,14 +274,14 @@ def evaluate_multiple_models_sampling_results(
         )
 
     all_shots = np.array(sorted(set(int(s) for s in shot_values)))
-    ax.set_title("Average MSE vs Number of Shots (Model Comparison)")
-    ax.set_xlabel("Number of shots")
+    ax.set_title("Average MSE vs Number of Shots")
+    ax.set_xlabel("Evaluation Measurement Shots")
     ax.set_ylabel("MSE")
     ax.set_xscale("log", base=2)
     ax.set_xticks(all_shots)
     ax.set_xticklabels([str(int(s)) for s in all_shots])
     ax.grid(True, alpha=0.3)
-    ax.legend(loc="best")
+    ax.legend(title="Training Measurement Shots", loc="best")
 
     plt.tight_layout()
     plt.show()
