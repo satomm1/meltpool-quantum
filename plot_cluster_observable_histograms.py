@@ -5,6 +5,11 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 
+TITLE_FONT_SIZE = 16
+AXIS_LABEL_FONT_SIZE = 14
+TICK_FONT_SIZE = 12
+SUBPLOT_TITLE_FONT_SIZE = 12
+
 
 def _resolve_data_path(path_str: str, metadata_path: Path) -> Path:
     candidate = Path(path_str)
@@ -60,6 +65,15 @@ def _observable_labels(num_features: int, num_qubits: int = None) -> list:
     for qubit in range(num_qubits):
         labels.extend([f"X_q{qubit}", f"Y_q{qubit}", f"Z_q{qubit}"])
     return labels
+
+
+def _observable_label_latex(label: str) -> str:
+    parts = label.split("_q")
+    if len(parts) == 2 and parts[0] in ("X", "Y", "Z") and parts[1].isdigit():
+        axis = parts[0].lower()
+        qubit = int(parts[1])
+        return rf"$\sigma_{{{qubit}}}^{{{axis}}}$"
+    return label
 
 
 def _load_cluster_feature_matrix(metadata_path: Path, shot_index: int):
@@ -118,14 +132,15 @@ def _plot_hist_grid(matrix: np.ndarray, labels: list, bins: int, out_path: Path,
     for i in range(num_features):
         ax = axes_flat[i]
         ax.hist(matrix[:, i], bins=bins, range=(-1.0, 1.0), color="tab:blue", alpha=0.8)
-        ax.set_title(labels[i], fontsize=9)
+        ax.set_title(_observable_label_latex(labels[i]), fontsize=SUBPLOT_TITLE_FONT_SIZE)
         ax.set_xlim(-1.0, 1.0)
+        ax.tick_params(axis="both", which="major", labelsize=TICK_FONT_SIZE)
         ax.grid(True, alpha=0.3)
 
     for i in range(num_features, len(axes_flat)):
         axes_flat[i].axis("off")
 
-    fig.suptitle(title)
+    fig.suptitle(title, fontsize=TITLE_FONT_SIZE)
     fig.tight_layout()
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_path, dpi=300)
@@ -138,9 +153,13 @@ def _plot_hist_per_observable(matrix: np.ndarray, labels: list, bins: int, outpu
     for i, label in enumerate(labels):
         fig, ax = plt.subplots(figsize=(6, 4))
         ax.hist(matrix[:, i], bins=bins, range=(-1.0, 1.0), color="tab:blue", alpha=0.8)
-        ax.set_title(f"{label} distribution across clusters")
-        ax.set_xlabel("Expectation value")
-        ax.set_ylabel("Count")
+        ax.set_title(
+            f"{_observable_label_latex(label)} Distribution Across Clusters",
+            fontsize=TITLE_FONT_SIZE,
+        )
+        ax.set_xlabel("Expectation value", fontsize=AXIS_LABEL_FONT_SIZE)
+        ax.set_ylabel("Count", fontsize=AXIS_LABEL_FONT_SIZE)
+        ax.tick_params(axis="both", which="major", labelsize=TICK_FONT_SIZE)
         ax.set_xlim(-1.0, 1.0)
         ax.grid(True, alpha=0.3)
         out_path = output_dir / f"{prefix}_{label}.png"
