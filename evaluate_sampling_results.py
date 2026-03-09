@@ -28,22 +28,22 @@ PLOT_COLORS = {
 
 def _infer_noiseless_path_from_multishot_metadata(multishot_ev_metadata_location):
     if not multishot_ev_metadata_location:
-        return None
+        return None, None
     metadata_path = Path(multishot_ev_metadata_location)
     if not metadata_path.exists():
-        return None
+        return None, None
     with open(metadata_path, "r", encoding="utf-8") as f:
         metadata = json.load(f)
     encoded_files = metadata.get("encoded_clusters_files", [])
     if not encoded_files:
-        return None
+        return None, None
     sampled_path = str(encoded_files[0])
     suffix = "_sampled_"
     if suffix not in sampled_path or not sampled_path.endswith("shots.mmap"):
-        return None
+        return None, sampled_path
     prefix, _ = sampled_path.split(suffix, maxsplit=1)
     candidate = Path(prefix + ".npy")
-    return candidate if candidate.exists() else None
+    return (candidate if candidate.exists() else None), sampled_path
 
 
 def _load_noiseless_encodings_with_checks(
@@ -58,12 +58,23 @@ def _load_noiseless_encodings_with_checks(
             str(requested_path) == default_path
             and multishot_ev_metadata_location is not None
     ):
-        inferred = _infer_noiseless_path_from_multishot_metadata(multishot_ev_metadata_location)
+        inferred, sampled_source = _infer_noiseless_path_from_multishot_metadata(
+            multishot_ev_metadata_location
+        )
         if inferred is not None:
             resolved_path = inferred
             print(
                 "Using noiseless baseline inferred from multishot metadata for better alignment: "
                 f"{resolved_path.resolve()}"
+            )
+            if sampled_source is not None:
+                print(f"  sampled source from metadata: {Path(sampled_source).resolve()}")
+        else:
+            raise ValueError(
+                "Could not infer an aligned noiseless baseline from multishot metadata while "
+                f"using default --noiseless-encodings-location ({default_path}). "
+                "Please set --noiseless-encodings-location explicitly to the matching "
+                "noiseless file (typically sharing the same prefix as the sampled mmap)."
             )
 
     noiseless_encodings = np.load(str(resolved_path), mmap_mode="r")
@@ -82,6 +93,39 @@ def _load_noiseless_encodings_with_checks(
             f"got {noiseless_encodings.shape[0]}, expected at least {int(expected_num_clusters)}."
         )
     return noiseless_encodings, resolved_path
+
+
+def _quick_validate_noiseless_alignment(dataset, noiseless_encodings, num_probe_clusters=2048):
+    """
+    Quick diagnostic: compare highest-shot cache EVs against noiseless EVs on random clusters.
+    Large values strongly suggest mismatched baseline artifacts.
+    """
+    if not hasattr(dataset, "precomputed_cluster_evs") or not hasattr(dataset,
+                                                                      "_cache_shot_indices"):
+        return
+    cache_shot_indices = getattr(dataset, "_cache_shot_indices", None)
+    if not cache_shot_indices:
+        return
+    max_shot_cache_idx = int(cache_shot_indices[-1])
+    num_clusters = int(getattr(dataset, "num_clusters", 0))
+    base_feature_dim = int(getattr(dataset, "base_feature_dim", noiseless_encodings.shape[1]))
+    if num_clusters <= 0:
+        return
+    probe = min(int(num_probe_clusters), num_clusters)
+    rng = np.random.default_rng(1234)
+    probe_indices = rng.choice(num_clusters, size=probe, replace=False)
+    sampled = np.asarray(
+        dataset.precomputed_cluster_evs[max_shot_cache_idx, probe_indices, :base_feature_dim],
+        dtype=np.float64,
+    )
+    noiseless = np.asarray(noiseless_encodings[probe_indices, :base_feature_dim], dtype=np.float64)
+    probe_mae = float(np.mean(np.abs(sampled - noiseless)))
+    print(f"[encoding-noise sanity] cluster-level MAE at highest shot: {probe_mae:.6f}")
+    if probe_mae > 0.12:
+        print(
+            "[encoding-noise sanity] WARNING: unusually high cluster-level MAE; "
+            "baseline file is likely mismatched to the sampled cache source."
+        )
 
 
 def _build_observable_labels(num_qubits=11):
@@ -1083,6 +1127,10 @@ if __name__ == '__main__':
                 expected_feature_dim=int(overlay_dataset.base_feature_dim),
                 expected_num_clusters=int(args.num_clusters),
             )
+            _quick_validate_noiseless_alignment(
+                dataset=overlay_dataset,
+                noiseless_encodings=noiseless_encodings,
+            )
             recomputed_overlay = _compute_encoding_noise_overlay_from_dataset(
                 dataset=overlay_dataset,
                 noiseless_encodings=noiseless_encodings,
@@ -1170,6 +1218,10 @@ if __name__ == '__main__':
             multishot_ev_metadata_location=args.multishot_ev_metadata_location,
             expected_feature_dim=int(getattr(dataset, "base_feature_dim", 0)),
             expected_num_clusters=int(args.num_clusters),
+        )
+        _quick_validate_noiseless_alignment(
+            dataset=dataset,
+            noiseless_encodings=noiseless_encodings,
         )
         print(
             "Encoding-noise overlay enabled with noiseless baseline: "
