@@ -65,7 +65,7 @@ REAL_QC_SUBSET_CONFIG = {
     "classical_meltpool_dir": "../processed_images",
     "classical_prev_time_steps": 50,
     "classical_num_parameters": 10,
-    "classical_hidden_size": 512,
+    "classical_hidden_size": 256,
     "classical_num_layers": 4,
     "classical_drop_prob": 0.2,
     "subset_metrics_txt": "evaluation_results/metrics_real_qc_subset.txt",
