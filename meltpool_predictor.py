@@ -1298,7 +1298,7 @@ if __name__ == "__main__":
             name += f"_shotcycle{len(args.shot_values)}"
             if args.stochastic_shot_resample:
                 name += f"_stochastic{int(args.stochastic_base_shots)}base"
-    if args.real_qc_subset:
+    if args.real_qc_subset or subset_requested:
         name += "_realqc_subset"
 
     # Initialize model, loss function, and optimizer
