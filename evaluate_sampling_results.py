@@ -312,7 +312,7 @@ def _plot_multiple_model_curves(model_curves, name, shot_values):
     all_shots = np.array(sorted(set(int(s) for s in shot_values)))
     ax.set_title("Average MSE vs Number of Shots", fontsize=14)
     ax.set_xlabel("Evaluation Measurement Shots", fontsize=12)
-    ax.set_ylabel("Mean Squared Error", fontsize=12)
+    ax.set_ylabel("Latent Vector Mean Squared Error", fontsize=12)
     ax.set_xscale("log", base=2)
     ax.set_xticks(all_shots)
     ax.set_xticklabels([str(int(s)) for s in all_shots])
