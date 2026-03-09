@@ -284,7 +284,7 @@ def run_legacy_evaluation():
     # ----- 4. Quantum LSTM with K-Means -----
     test_dataset = KMeansMeltpoolDataset(
         encoded_clusters_location=f"process_parameters/kmeans/encoded"
-                                  f"_{50000}clusters_mb_iso10.npy",
+                                  f"_{50000}clusters_mb_iso10_1blocks.npy",
         target_latent_vectors_location="process_parameters/test_latent_vectors.pt",
         index_location="process_parameters/test_data_index_map.pkl",
         cluster_map_location=f"process_parameters/kmeans/test_"
