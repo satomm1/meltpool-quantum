@@ -220,14 +220,22 @@ def run_permutation_feature_importance(
         json.dump(payload, f, indent=2)
     print(f"Saved PFI JSON to: {out_json.resolve()}")
 
+    out_png = Path("evaluation_results") / f"{eval_name}_pfi.png"
+    _plot_pfi_payload(payload=payload, out_png=out_png)
+    print(f"Saved PFI plot to: {out_png.resolve()}")
+
+    return payload
+
+
+def _plot_pfi_payload(payload, out_png: Path):
+    rows_sorted = payload["features_sorted"]
     labels = [row["label"] for row in rows_sorted]
     means = np.asarray([row["mean_delta_mse"] for row in rows_sorted], dtype=np.float64)
-    stds = np.asarray([row["std_delta_mse"] for row in rows_sorted], dtype=np.float64)
     y_pos = np.arange(len(labels))
 
     fig_h = max(8.0, 0.35 * len(labels))
     fig, ax = plt.subplots(figsize=(11, fig_h))
-    ax.barh(y_pos, means, xerr=stds, color="tab:blue", alpha=0.8, ecolor="black", capsize=2)
+    ax.barh(y_pos, means, color="tab:blue", alpha=0.8)
     ax.set_yticks(y_pos)
     ax.set_yticklabels(labels)
     ax.invert_yaxis()
@@ -235,12 +243,25 @@ def run_permutation_feature_importance(
     ax.set_title("Permutation Feature Importance (single-shot kmeans simulated model)")
     ax.grid(True, axis="x", alpha=0.3)
     plt.tight_layout()
-    out_png = Path("evaluation_results") / f"{eval_name}_pfi.png"
+    out_png = Path(out_png)
+    out_png.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_png, dpi=300)
     plt.show()
     plt.close(fig)
-    print(f"Saved PFI plot to: {out_png.resolve()}")
 
+
+def _load_pfi_plot_data(load_pfi_json_path):
+    input_path = Path(load_pfi_json_path)
+    with open(input_path, "r", encoding="utf-8") as f:
+        payload = json.load(f)
+    if payload.get("metric") != "latent_mse_delta":
+        raise ValueError(
+            f"Unsupported PFI payload in {input_path}: metric={payload.get('metric')}"
+        )
+    if "features_sorted" not in payload:
+        raise ValueError(
+            f"Invalid PFI payload in {input_path}; missing features_sorted."
+        )
     return payload
 
 
@@ -948,6 +969,15 @@ def _build_arg_parser():
         ),
     )
     parser.add_argument(
+        "--load-pfi-json",
+        type=str,
+        default=None,
+        help=(
+            "Optional PFI JSON path previously saved via --run-pfi. "
+            "When set, skips model evaluation and only recreates the PFI figure."
+        ),
+    )
+    parser.add_argument(
         "--run-pfi",
         action="store_true",
         help=(
@@ -999,6 +1029,18 @@ def _build_arg_parser():
 
 if __name__ == '__main__':
     args = _build_arg_parser().parse_args()
+
+    if args.load_plot_data_path is not None and args.load_pfi_json is not None:
+        raise ValueError("Use only one of --load-plot-data-path or --load-pfi-json.")
+
+    if args.load_pfi_json is not None:
+        payload = _load_pfi_plot_data(args.load_pfi_json)
+        pfi_name = args.eval_name if args.eval_name else payload.get("eval_name",
+                                                                     "sampling_evaluation")
+        out_png = Path("evaluation_results") / f"{pfi_name}_pfi.png"
+        _plot_pfi_payload(payload=payload, out_png=out_png)
+        print(f"Saved PFI plot to: {out_png.resolve()}")
+        raise SystemExit(0)
 
     if args.load_plot_data_path is not None:
         payload = _load_multi_model_plot_data(args.load_plot_data_path)
@@ -1080,11 +1122,12 @@ if __name__ == '__main__':
 
     if args.multishot_ev_metadata_location is None:
         raise ValueError(
-            "--multishot-ev-metadata-location is required unless --load-plot-data-path is used."
+            "--multishot-ev-metadata-location is required unless --load-plot-data-path or "
+            "--load-pfi-json is used."
         )
     if not args.shot_values:
         raise ValueError(
-            "--shot-values is required unless --load-plot-data-path is used."
+            "--shot-values is required unless --load-plot-data-path or --load-pfi-json is used."
         )
 
     dataset = KMeansMultiShotMeltpoolDataset(
