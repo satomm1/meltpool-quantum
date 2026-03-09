@@ -1312,6 +1312,8 @@ if __name__ == "__main__":
 
     if uncertainty or args.precomputed:
         loss_function = nn.GaussianNLLLoss()
+    elif fine_tune_network:
+        loss_function = nn.BCELoss()
     else:
         loss_function = nn.MSELoss()
     best_model_path = f"models/{name}_best.pth"
@@ -1396,7 +1398,10 @@ if __name__ == "__main__":
         )
 
         # Train the model
-        optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate)
+        parameters_to_optimize = model.parameters()
+        if fine_tune_network and autoencoder is not None:
+            parameters_to_optimize = list(model.parameters()) + list(autoencoder.parameters())
+        optimizer = torch.optim.Adam(parameters_to_optimize, lr=learning_rate)
         log_dir = f"runs/{name}"
         train_network(
             model=model,
