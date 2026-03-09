@@ -283,7 +283,7 @@ def _plot_pfi_payload(payload, out_png: Path):
     y_pos = np.arange(len(labels))
 
     fig_h = max(8.0, 0.35 * len(labels))
-    fig, ax = plt.subplots(figsize=(11, fig_h))
+    fig, ax = plt.subplots(figsize=(8, 6))
     ax.barh(y_pos, means_normalized, color="tab:blue", alpha=0.8)
     ax.set_yticks(y_pos)
     ax.set_yticklabels(labels)
