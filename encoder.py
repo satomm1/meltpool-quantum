@@ -787,7 +787,6 @@ class QuantumComputerProcessParameterEncoder(SamplerProcessParameterEncoder):
                  processed_data_directory="process_parameters",
                  save_directory="quantum_results",
                  api_key_file="apikey.json",
-                 crn=None,
                  backend_name='ibm_torino',
                  fake=True
                  ):
@@ -817,10 +816,10 @@ class QuantumComputerProcessParameterEncoder(SamplerProcessParameterEncoder):
         self.service = None
         self.backend = None  # The backend for running the circuit on a real quantum device
         self.pm = None  # The preset pass manager for transpiling the circuit for the real device
-        self._setup_account(api_key_file, crn)
+        self._setup_account(api_key_file)
         self._setup_backend(backend_name=backend_name)
 
-    def _setup_account(self, api_key_file, crn):
+    def _setup_account(self, api_key_file):
         """
         Set up the account for accessing the real quantum device. This method should handle the
         authentication process using the provided API key file and set up the necessary
@@ -835,6 +834,7 @@ class QuantumComputerProcessParameterEncoder(SamplerProcessParameterEncoder):
                 with open(api_key_file, 'r') as f:
                     apikey_data = json.load(f)
                 api_key = apikey_data['apikey']
+                crn = apikey_data['CRN']
             except FileNotFoundError:
                 raise FileNotFoundError(
                     f"API key file '{api_key_file}' not found. Please create the file with your "
