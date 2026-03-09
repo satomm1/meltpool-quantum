@@ -1299,7 +1299,7 @@ if __name__ == "__main__":
             if args.stochastic_shot_resample:
                 name += f"_stochastic{int(args.stochastic_base_shots)}base"
     if args.real_qc_subset or subset_requested:
-        name += "_realqc_subset"
+        name += "_realqc_subset" if args.real_qc_subset else "_subset"
 
     # Initialize model, loss function, and optimizer
     model, autoencoder = get_model(nn_type, n_parameters, latent_dim, hidden_size,
