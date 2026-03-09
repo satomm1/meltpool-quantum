@@ -150,6 +150,7 @@ qiskit.log
 
 # Quantum API Key(s)
 apikey*.json
+*key.json
 
 # Tensorboard files
 runs/
