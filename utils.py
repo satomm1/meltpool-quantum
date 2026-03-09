@@ -16,7 +16,8 @@ def save_model(model: nn.Module, path: str):
 
 def load_model(model: nn.Module, path: str):
     try:
-        model.load_state_dict(torch.load(path))
+        map_location = None if torch.cuda.is_available() else torch.device("cpu")
+        model.load_state_dict(torch.load(path, map_location=map_location))
     except Exception as e:
         print("\033[91mError loading model:", e)
         print("Model will be initialized randomly.\033[0m")

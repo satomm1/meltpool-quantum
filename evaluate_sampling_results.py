@@ -20,6 +20,166 @@ DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 LATENT_DIM = 512  # Must match the latent_vec_dim used during training
 
 
+def _build_observable_labels(num_qubits=11):
+    labels = []
+    for qubit in range(int(num_qubits)):
+        labels.extend([f"X_q{qubit}", f"Y_q{qubit}", f"Z_q{qubit}"])
+    return labels
+
+
+def _build_feature_labels(num_parameters, num_qubits=11, include_shot_feature=False):
+    base_labels = _build_observable_labels(num_qubits=num_qubits)
+    expected_base = len(base_labels)
+    if include_shot_feature:
+        if num_parameters != expected_base + 1:
+            raise ValueError(
+                f"Expected {expected_base + 1} features (including shot feature), "
+                f"got {num_parameters}."
+            )
+        return base_labels + ["shot_feature"]
+    if num_parameters != expected_base:
+        raise ValueError(
+            f"Expected {expected_base} observable features for num_qubits={num_qubits}, "
+            f"got {num_parameters}."
+        )
+    return base_labels
+
+
+def run_permutation_feature_importance(
+        model,
+        dataloader,
+        feature_labels,
+        eval_name,
+        pfi_repeats=3,
+        pfi_max_batches=None,
+        pfi_seed=0,
+):
+    """
+    Compute permutation feature importance using latent-space MSE increase.
+
+    We permute one feature across samples in each batch, keeping temporal structure intact
+    (the full [time] trace for that feature is shuffled between samples).
+    """
+    if pfi_repeats <= 0:
+        raise ValueError("pfi_repeats must be > 0.")
+    if pfi_max_batches is not None and pfi_max_batches <= 0:
+        raise ValueError("pfi_max_batches must be > 0 when provided.")
+
+    model.eval()
+    rng = np.random.default_rng(int(pfi_seed))
+
+    num_features = len(feature_labels)
+    delta_values_by_feature = [[] for _ in range(num_features)]
+    baseline_mse_values = []
+    num_samples = 0
+    num_batches_processed = 0
+
+    with torch.no_grad():
+        for batch_idx, batch in enumerate(
+                tqdm.tqdm(dataloader, desc="Permutation feature importance")):
+            if pfi_max_batches is not None and batch_idx >= pfi_max_batches:
+                break
+
+            pp, target = batch
+            pp = pp.to(DEVICE)
+            target = target.to(DEVICE)
+            if pp.ndim != 3:
+                raise ValueError(f"Expected pp shape (B, T, F), got {tuple(pp.shape)}")
+            if pp.shape[2] != num_features:
+                raise ValueError(
+                    f"Feature count mismatch: pp has {pp.shape[2]} features, "
+                    f"but label list has {num_features}."
+                )
+
+            pred = model(pp)
+            baseline_mse = torch.mean((pred - target) ** 2, dim=1)
+            baseline_np = baseline_mse.detach().cpu().numpy().astype(np.float64)
+            baseline_mse_values.extend(baseline_np.tolist())
+            num_samples += int(pp.shape[0])
+            num_batches_processed += 1
+
+            for feature_idx in range(num_features):
+                for _ in range(pfi_repeats):
+                    perm_indices = torch.as_tensor(
+                        rng.permutation(pp.shape[0]),
+                        device=pp.device,
+                        dtype=torch.long,
+                    )
+                    pp_permuted = pp.clone()
+                    pp_permuted[:, :, feature_idx] = pp[perm_indices, :, feature_idx]
+
+                    pred_permuted = model(pp_permuted)
+                    permuted_mse = torch.mean((pred_permuted - target) ** 2, dim=1)
+                    delta_np = (permuted_mse - baseline_mse).detach().cpu().numpy().astype(
+                        np.float64
+                    )
+                    delta_values_by_feature[feature_idx].extend(delta_np.tolist())
+
+    if not baseline_mse_values:
+        raise RuntimeError("No samples processed for PFI.")
+
+    rows = []
+    for feature_idx, label in enumerate(feature_labels):
+        deltas = np.asarray(delta_values_by_feature[feature_idx], dtype=np.float64)
+        rows.append(
+            {
+                "feature_index": int(feature_idx),
+                "label": str(label),
+                "mean_delta_mse": float(np.mean(deltas)),
+                "std_delta_mse": float(np.std(deltas)),
+                "num_delta_samples": int(deltas.size),
+            }
+        )
+    rows_sorted = sorted(rows, key=lambda x: x["mean_delta_mse"], reverse=True)
+    for rank, row in enumerate(rows_sorted, start=1):
+        row["rank"] = int(rank)
+
+    payload = {
+        "version": 1,
+        "created_at_utc": datetime.now(timezone.utc).isoformat(),
+        "eval_name": str(eval_name),
+        "metric": "latent_mse_delta",
+        "num_features": int(num_features),
+        "num_samples": int(num_samples),
+        "num_batches_processed": int(num_batches_processed),
+        "pfi_repeats": int(pfi_repeats),
+        "pfi_seed": int(pfi_seed),
+        "pfi_max_batches": None if pfi_max_batches is None else int(pfi_max_batches),
+        "baseline_mse_mean": float(np.mean(np.asarray(baseline_mse_values, dtype=np.float64))),
+        "baseline_mse_std": float(np.std(np.asarray(baseline_mse_values, dtype=np.float64))),
+        "features_sorted": rows_sorted,
+    }
+
+    os.makedirs("evaluation_results", exist_ok=True)
+    out_json = Path("evaluation_results") / f"{eval_name}_pfi.json"
+    with open(out_json, "w", encoding="utf-8") as f:
+        json.dump(payload, f, indent=2)
+    print(f"Saved PFI JSON to: {out_json.resolve()}")
+
+    labels = [row["label"] for row in rows_sorted]
+    means = np.asarray([row["mean_delta_mse"] for row in rows_sorted], dtype=np.float64)
+    stds = np.asarray([row["std_delta_mse"] for row in rows_sorted], dtype=np.float64)
+    y_pos = np.arange(len(labels))
+
+    fig_h = max(8.0, 0.35 * len(labels))
+    fig, ax = plt.subplots(figsize=(11, fig_h))
+    ax.barh(y_pos, means, xerr=stds, color="tab:blue", alpha=0.8, ecolor="black", capsize=2)
+    ax.set_yticks(y_pos)
+    ax.set_yticklabels(labels)
+    ax.invert_yaxis()
+    ax.set_xlabel("Permutation importance (delta latent MSE)")
+    ax.set_title("Permutation Feature Importance (single-shot kmeans simulated model)")
+    ax.grid(True, axis="x", alpha=0.3)
+    plt.tight_layout()
+    out_png = Path("evaluation_results") / f"{eval_name}_pfi.png"
+    fig.savefig(out_png, dpi=300)
+    plt.show()
+    plt.close(fig)
+    print(f"Saved PFI plot to: {out_png.resolve()}")
+
+    return payload
+
+
 def _decode_shots_from_feature(pp, min_shots, max_shots):
     """
     Decode the normalized shot feature back to integer shot counts.
@@ -510,6 +670,39 @@ def _build_arg_parser():
             "When set, skips model evaluation and only recreates the figure."
         ),
     )
+    parser.add_argument(
+        "--run-pfi",
+        action="store_true",
+        help=(
+            "Run permutation feature importance instead of shot-curve plotting. "
+            "Currently supported for single-shot latent-MSE evaluation "
+            "(no shot feature, no variance head, no fine-tune eval)."
+        ),
+    )
+    parser.add_argument(
+        "--pfi-repeats",
+        type=int,
+        default=3,
+        help="Number of random permutations per feature per batch.",
+    )
+    parser.add_argument(
+        "--pfi-max-batches",
+        type=int,
+        default=None,
+        help="Optional cap on number of evaluation batches for faster PFI runs.",
+    )
+    parser.add_argument(
+        "--pfi-seed",
+        type=int,
+        default=0,
+        help="Random seed used for permutation sampling.",
+    )
+    parser.add_argument(
+        "--pfi-output-prefix",
+        type=str,
+        default=None,
+        help="Optional output name prefix; defaults to <eval-name>.",
+    )
     return parser
 
 
@@ -629,6 +822,31 @@ if __name__ == '__main__':
         models_with_labels.append((model_i, autoencoder_i, label))
 
     if len(models_with_labels) == 1:
+        if args.run_pfi:
+            if args.include_shot_feature:
+                raise ValueError(
+                    "--run-pfi currently supports only single-shot inputs (33 features).")
+            if args.has_variance_head:
+                raise ValueError("--run-pfi currently does not support variance-head models.")
+            if args.fine_tune_eval:
+                raise ValueError("--run-pfi currently supports latent-space MSE only.")
+            feature_labels = _build_feature_labels(
+                num_parameters=num_parameters,
+                num_qubits=args.num_qubits,
+                include_shot_feature=False,
+            )
+            out_prefix = args.pfi_output_prefix if args.pfi_output_prefix else args.eval_name
+            run_permutation_feature_importance(
+                model=models_with_labels[0][0],
+                dataloader=dataloader,
+                feature_labels=feature_labels,
+                eval_name=out_prefix,
+                pfi_repeats=args.pfi_repeats,
+                pfi_max_batches=args.pfi_max_batches,
+                pfi_seed=args.pfi_seed,
+            )
+            raise SystemExit(0)
+
         evaluate_sampling_results(
             model=models_with_labels[0][0],
             dataloader=dataloader,
