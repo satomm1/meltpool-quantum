@@ -273,27 +273,26 @@ def run_permutation_feature_importance(
 
 
 def _plot_pfi_payload(payload, out_png: Path):
-    rows_sorted = payload["features_sorted"][:10]
+    rows_sorted = payload["features_sorted"]
     labels = [
         _format_pfi_label_latex(row.get("feature_index"), row.get("label", "feature"))
         for row in rows_sorted
     ]
     means = np.asarray([row["mean_delta_mse"] for row in rows_sorted], dtype=np.float64)
     means_normalized = means / np.max(np.abs(means))
-    y_pos = np.arange(len(labels))
+    x_pos = np.arange(len(labels))
 
     fig_h = max(8.0, 0.35 * len(labels))
     fig, ax = plt.subplots(figsize=(8, 6))
-    ax.barh(y_pos, means_normalized, color="tab:blue", alpha=0.8)
-    ax.set_yticks(y_pos)
-    ax.set_yticklabels(labels)
-    ax.invert_yaxis()
-    ax.set_xlabel("Normalized Permutation Importance", fontsize=14)
-    ax.set_ylabel("Observable", fontsize=14)
+    ax.bar(x_pos, means_normalized, color="tab:blue", alpha=0.8)
+    ax.set_xticks(x_pos)
+    ax.set_xticklabels(labels, rotation=45, ha="right")
+    ax.set_xlabel("Observable", fontsize=14)
+    ax.set_ylabel("Normalized Permutation Importance", fontsize=14)
     ax.set_title("Permutation Feature Importance (Top 10)", fontsize=16)
-    ax.tick_params(axis='x', which='major', labelsize=12)
-    ax.tick_params(axis='y', which='major', labelsize=14)
-    ax.grid(True, axis="x", alpha=0.3)
+    ax.tick_params(axis='x', which='major', labelsize=14)
+    ax.tick_params(axis='y', which='major', labelsize=12)
+    ax.grid(True, axis="y", alpha=0.3)
     plt.tight_layout()
     out_png = Path(out_png)
     out_png.parent.mkdir(parents=True, exist_ok=True)
