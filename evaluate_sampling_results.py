@@ -2,11 +2,13 @@ import torch
 from torch.utils.data import DataLoader
 import argparse
 from pathlib import Path
+from datetime import datetime, timezone
 
 import numpy as np
 import matplotlib.pyplot as plt
 import tqdm
 import os
+import json
 
 from autoencoder import ConvAutoencoder
 from torch_meltpool_datasets import KMeansMultiShotMeltpoolDataset, \
@@ -247,12 +249,13 @@ def evaluate_multiple_models_sampling_results(
         has_variance_head,
         fine_tune_eval=False,
         single_shot_value=None,
+        save_plot_data_path=None,
 ):
     """
     Evaluate multiple models and overlay MSE error-bar curves on one plot.
     """
     os.makedirs("evaluation_results", exist_ok=True)
-    fig, ax = plt.subplots(1, 1, figsize=(8, 6), sharex=True)
+    model_curves = []
 
     for model, autoencoder, label in models_with_labels:
         stats = evaluate_model_by_shot(
@@ -265,12 +268,45 @@ def evaluate_multiple_models_sampling_results(
             fine_tune_eval=fine_tune_eval,
             single_shot_value=single_shot_value,
         )
+        curve_row = {
+            "label": str(label),
+            "sorted_shots": [int(s) for s in stats["sorted_shots"]],
+            "mean_mse": [float(v) for v in stats["mean_mse"]],
+            "std_mse": [float(v) for v in stats["std_mse"]],
+        }
+        if has_variance_head:
+            curve_row["mean_pred_std"] = [float(v) for v in stats["mean_pred_std"]]
+            curve_row["std_pred_std"] = [float(v) for v in stats["std_pred_std"]]
+        model_curves.append(curve_row)
+
+    _plot_multiple_model_curves(
+        model_curves=model_curves,
+        name=name,
+        shot_values=shot_values,
+    )
+
+    if save_plot_data_path is not None:
+        _save_multi_model_plot_data(
+            save_plot_data_path=save_plot_data_path,
+            eval_name=name,
+            shot_values=shot_values,
+            has_variance_head=bool(has_variance_head),
+            include_shot_feature=bool(include_shot_feature),
+            fine_tune_eval=bool(fine_tune_eval),
+            model_curves=model_curves,
+        )
+
+
+def _plot_multiple_model_curves(model_curves, name, shot_values):
+    os.makedirs("evaluation_results", exist_ok=True)
+    fig, ax = plt.subplots(1, 1, figsize=(8, 6), sharex=True)
+    for curve in model_curves:
         ax.plot(
-            stats["sorted_shots"],
-            stats["mean_mse"],
+            np.asarray(curve["sorted_shots"], dtype=np.int64),
+            np.asarray(curve["mean_mse"], dtype=np.float64),
             '-o',
             linewidth=2,
-            label=label,
+            label=curve["label"],
         )
 
     all_shots = np.array(sorted(set(int(s) for s in shot_values)))
@@ -292,6 +328,48 @@ def evaluate_multiple_models_sampling_results(
     plt.tight_layout()
     plt.show()
     fig.savefig(f"evaluation_results/{name}.png", dpi=400)
+
+
+def _save_multi_model_plot_data(
+        save_plot_data_path,
+        eval_name,
+        shot_values,
+        has_variance_head,
+        include_shot_feature,
+        fine_tune_eval,
+        model_curves,
+):
+    payload = {
+        "version": 1,
+        "created_at_utc": datetime.now(timezone.utc).isoformat(),
+        "plot_type": "multi_model_mse_vs_shots",
+        "eval_name": str(eval_name),
+        "shot_values": [int(s) for s in shot_values],
+        "has_variance_head": bool(has_variance_head),
+        "include_shot_feature": bool(include_shot_feature),
+        "fine_tune_eval": bool(fine_tune_eval),
+        "model_curves": model_curves,
+    }
+    output_path = Path(save_plot_data_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(output_path, "w", encoding="utf-8") as f:
+        json.dump(payload, f, indent=2)
+    print(f"Saved plot data to: {output_path.resolve()}")
+
+
+def _load_multi_model_plot_data(load_plot_data_path):
+    input_path = Path(load_plot_data_path)
+    with open(input_path, "r", encoding="utf-8") as f:
+        payload = json.load(f)
+    if payload.get("plot_type") != "multi_model_mse_vs_shots":
+        raise ValueError(
+            f"Unsupported plot_type in {input_path}: {payload.get('plot_type')}"
+        )
+    if "model_curves" not in payload or "shot_values" not in payload:
+        raise ValueError(
+            f"Invalid plot-data payload in {input_path}; missing model_curves/shot_values."
+        )
+    return payload
 
 
 def _build_arg_parser():
@@ -347,7 +425,7 @@ def _build_arg_parser():
     parser.add_argument(
         "--multishot-ev-metadata-location",
         type=str,
-        required=True,
+        default=None,
         help="Path to precomputed multi-shot cluster EV metadata JSON.",
     )
     parser.add_argument(
@@ -356,7 +434,7 @@ def _build_arg_parser():
         default=None,
         help="Optional override path to the precomputed EV data memmap.",
     )
-    parser.add_argument("--shot-values", type=int, nargs="+", required=True)
+    parser.add_argument("--shot-values", type=int, nargs="+", default=None)
     parser.add_argument(
         "--target-latent-vectors-location",
         type=str,
@@ -414,11 +492,40 @@ def _build_arg_parser():
         help="Optional explicit input feature count for MeltpoolLSTM; default infers 33 or 34.",
     )
     parser.add_argument("--eval-name", type=str, default="sampling_evaluation")
+    parser.add_argument(
+        "--save-plot-data-path",
+        type=str,
+        default=None,
+        help=(
+            "Optional JSON path to save per-model per-shot evaluation statistics used for plotting. "
+            "Useful to regenerate figures without rerunning model inference."
+        ),
+    )
+    parser.add_argument(
+        "--load-plot-data-path",
+        type=str,
+        default=None,
+        help=(
+            "Optional JSON path previously saved via --save-plot-data-path. "
+            "When set, skips model evaluation and only recreates the figure."
+        ),
+    )
     return parser
 
 
 if __name__ == '__main__':
     args = _build_arg_parser().parse_args()
+
+    if args.load_plot_data_path is not None:
+        payload = _load_multi_model_plot_data(args.load_plot_data_path)
+        plot_name = args.eval_name if args.eval_name else payload.get("eval_name",
+                                                                      "sampling_evaluation")
+        _plot_multiple_model_curves(
+            model_curves=payload["model_curves"],
+            name=plot_name,
+            shot_values=payload["shot_values"],
+        )
+        raise SystemExit(0)
 
     if not args.fine_tune_eval and (
             args.autoencoder_model_path is not None or args.autoencoder_model_paths is not None
@@ -443,6 +550,15 @@ if __name__ == '__main__':
         )
     if shot_conditioned_mse_mode:
         print("Evaluation mode: shot-conditioned MSE (single latent head, shot feature enabled).")
+
+    if args.multishot_ev_metadata_location is None:
+        raise ValueError(
+            "--multishot-ev-metadata-location is required unless --load-plot-data-path is used."
+        )
+    if not args.shot_values:
+        raise ValueError(
+            "--shot-values is required unless --load-plot-data-path is used."
+        )
 
     dataset = KMeansMultiShotMeltpoolDataset(
         shot_values=args.shot_values,
@@ -525,6 +641,9 @@ if __name__ == '__main__':
             single_shot_value=args.single_shot_value,
         )
     else:
+        resolved_save_path = args.save_plot_data_path
+        if resolved_save_path is None:
+            resolved_save_path = f"evaluation_results/{args.eval_name}_plot_data.json"
         evaluate_multiple_models_sampling_results(
             models_with_labels=models_with_labels,
             dataloader=dataloader,
@@ -534,4 +653,5 @@ if __name__ == '__main__':
             has_variance_head=bool(args.has_variance_head),
             fine_tune_eval=bool(args.fine_tune_eval),
             single_shot_value=args.single_shot_value,
+            save_plot_data_path=resolved_save_path,
         )
