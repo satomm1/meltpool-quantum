@@ -26,9 +26,9 @@ REAL_QC_SUBSET_CONFIG = {
     "decoder_model_path": "models/autoencoder_best_BCE512.pth",
     "batch_size": 64,
     # Set this to your real-QC model checkpoint.
-    "real_qc_model_path": None,
-    "q_kmeans_model_path": "models/lstm_quantum_kmeans_50000_4layers256_0.001_1blocks_best.pth",
-    "classical_model_path": "models/lstm_classical_4layers512_0.001_best.pth",
+    "real_qc_model_path": "models/lstm_quantum_kmeans_50000_4layers256_0.001_1blocks_realqc_subset_best.pth",
+    "q_kmeans_model_path": "models/lstm_quantum_kmeans_50000_4layers256_0.001_1blocks_subset_best.pth",
+    "classical_model_path": "models/lstm_classical_4layers256_0.001_subset_best.pth",
     "real_qc_encoded_clusters_location": "./process_parameters/quantum_data/quantum_encoded_clusters.mmap",
     "real_qc_precomputed_ev_data_location": "./process_parameters/quantum_data/cluster_ev_cache.mmap",
     "real_qc_precomputed_ev_metadata_location": "./process_parameters/quantum_data/cluster_ev_cache_metadata.json",
@@ -290,7 +290,7 @@ def run_legacy_evaluation():
         cluster_map_location=f"process_parameters/kmeans/test_"
                              f"50000cluster_mapping.npy",
         target_image=True,
-        layer_img_num_file="./process_parameters/test_layer_img_map_subsetiso10.pkl",
+        layer_img_num_file="./process_parameters/test_layer_img_map_classical.pkl",
         meltpool_dir="../processed_images"
     )
     test_dataloader = torch.utils.data.DataLoader(test_dataset, batch_size=64, shuffle=False)
