@@ -9,6 +9,7 @@ import matplotlib.pyplot as plt
 import tqdm
 import os
 import json
+import re
 
 from autoencoder import ConvAutoencoder
 from torch_meltpool_datasets import KMeansMultiShotMeltpoolDataset, \
@@ -273,18 +274,23 @@ def run_permutation_feature_importance(
 
 def _plot_pfi_payload(payload, out_png: Path):
     rows_sorted = payload["features_sorted"]
-    labels = [row["label"] for row in rows_sorted]
+    labels = [
+        _format_pfi_label_latex(row.get("feature_index"), row.get("label", "feature"))
+        for row in rows_sorted
+    ]
     means = np.asarray([row["mean_delta_mse"] for row in rows_sorted], dtype=np.float64)
+    means_normalized = means / np.max(np.abs(means))
     y_pos = np.arange(len(labels))
 
     fig_h = max(8.0, 0.35 * len(labels))
     fig, ax = plt.subplots(figsize=(11, fig_h))
-    ax.barh(y_pos, means, color="tab:blue", alpha=0.8)
+    ax.barh(y_pos, means_normalized, color="tab:blue", alpha=0.8)
     ax.set_yticks(y_pos)
     ax.set_yticklabels(labels)
     ax.invert_yaxis()
-    ax.set_xlabel("Permutation importance (delta latent MSE)")
-    ax.set_title("Permutation Feature Importance (single-shot kmeans simulated model)")
+    ax.set_xlabel("Normalized Permutation Importance")
+    ax.set_ylabel("Observable")
+    ax.set_title("Permutation Feature Importance")
     ax.grid(True, axis="x", alpha=0.3)
     plt.tight_layout()
     out_png = Path(out_png)
@@ -292,6 +298,27 @@ def _plot_pfi_payload(payload, out_png: Path):
     fig.savefig(out_png, dpi=300)
     plt.show()
     plt.close(fig)
+
+
+def _format_pfi_label_latex(feature_index, fallback_label):
+    if isinstance(fallback_label, str) and fallback_label == "shot_feature":
+        return fallback_label
+
+    if feature_index is not None:
+        idx = int(feature_index)
+        if idx >= 0:
+            qubit = idx // 3
+            axis = "xyz"[idx % 3]
+            return rf"$\sigma_{{{qubit}}}^{{{axis}}}$"
+
+    if isinstance(fallback_label, str):
+        match = re.fullmatch(r"([XYZ])_q(\d+)", fallback_label)
+        if match:
+            axis = match.group(1).lower()
+            qubit = int(match.group(2))
+            return rf"$\sigma_{{{qubit}}}^{{{axis}}}$"
+
+    return str(fallback_label)
 
 
 def _load_pfi_plot_data(load_pfi_json_path):
