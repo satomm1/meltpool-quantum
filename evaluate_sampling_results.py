@@ -273,7 +273,7 @@ def run_permutation_feature_importance(
 
 
 def _plot_pfi_payload(payload, out_png: Path):
-    rows_sorted = payload["features_sorted"]
+    rows_sorted = payload["features_sorted"][:10]
     labels = [
         _format_pfi_label_latex(row.get("feature_index"), row.get("label", "feature"))
         for row in rows_sorted
@@ -288,9 +288,10 @@ def _plot_pfi_payload(payload, out_png: Path):
     ax.set_yticks(y_pos)
     ax.set_yticklabels(labels)
     ax.invert_yaxis()
-    ax.set_xlabel("Normalized Permutation Importance")
-    ax.set_ylabel("Observable")
-    ax.set_title("Permutation Feature Importance")
+    ax.set_xlabel("Normalized Permutation Importance", fontsize=14)
+    ax.set_ylabel("Observable", fontsize=14)
+    ax.set_title("Permutation Feature Importance (Top 10)", fontsize=16)
+    ax.tick_params(axis='both', which='major', labelsize=12)
     ax.grid(True, axis="x", alpha=0.3)
     plt.tight_layout()
     out_png = Path(out_png)
