@@ -235,6 +235,76 @@ def _resolve_batch_shots(
     )
 
 
+def _compute_encoding_noise_overlay_from_dataset(dataset, noiseless_encodings):
+    """
+    Compute mean/std of |sampled EV - noiseless EV| per shot directly from dataset artifacts.
+
+    This is model-free and can be used when re-plotting from saved JSON to avoid rerunning
+    network inference.
+    """
+    required_attrs = (
+        "shot_values",
+        "num_samples",
+        "prev_time_steps",
+        "base_feature_dim",
+        "cluster_map",
+        "_cache_shot_indices",
+        "precomputed_cluster_evs",
+    )
+    if not all(hasattr(dataset, attr) for attr in required_attrs):
+        missing = [attr for attr in required_attrs if not hasattr(dataset, attr)]
+        raise ValueError(
+            "Dataset missing required attributes for encoding-noise overlay computation: "
+            f"{missing}"
+        )
+
+    base_feature_dim = int(dataset.base_feature_dim)
+    num_samples = int(dataset.num_samples)
+    prev_time_steps = int(dataset.prev_time_steps)
+    shot_values = [int(s) for s in dataset.shot_values]
+    cache_shot_indices = [int(i) for i in dataset._cache_shot_indices]
+
+    if noiseless_encodings.ndim != 2:
+        raise ValueError(
+            f"Noiseless encodings must be 2D, got shape {tuple(noiseless_encodings.shape)}."
+        )
+    if noiseless_encodings.shape[1] < base_feature_dim:
+        raise ValueError(
+            "Noiseless encoding feature dimension is too small: "
+            f"got {noiseless_encodings.shape[1]}, expected at least {base_feature_dim}."
+        )
+
+    diffs_by_shot = {int(s): [] for s in shot_values}
+    for shot_i, shot in enumerate(shot_values):
+        cache_shot_idx = cache_shot_indices[shot_i]
+        for sample_idx in tqdm.tqdm(
+                range(num_samples), desc=f"Computing encoding-noise overlay for {shot} shots"
+        ):
+            start = 50 * (int(sample_idx) + 1) - prev_time_steps
+            end = 50 * (int(sample_idx) + 1)
+            cluster_indices = np.asarray(dataset.cluster_map[start:end], dtype=np.int64)
+            sampled_pp = np.asarray(
+                dataset.precomputed_cluster_evs[cache_shot_idx, cluster_indices, :base_feature_dim],
+                dtype=np.float64,
+            )
+            noiseless_pp = np.asarray(
+                noiseless_encodings[cluster_indices, :base_feature_dim], dtype=np.float64
+            )
+            diffs_by_shot[int(shot)].append(float(np.mean(np.abs(sampled_pp - noiseless_pp))))
+
+    sorted_shots = np.array(sorted(diffs_by_shot.keys()), dtype=np.int64)
+    return {
+        "sorted_shots": [int(s) for s in sorted_shots],
+        "mean_encoding_abs_diff": [
+            float(np.mean(np.asarray(diffs_by_shot[int(s)], dtype=np.float64))) for s in
+            sorted_shots
+        ],
+        "std_encoding_abs_diff": [
+            float(np.std(np.asarray(diffs_by_shot[int(s)], dtype=np.float64))) for s in sorted_shots
+        ],
+    }
+
+
 def evaluate_sampling_results(
         model,
         autoencoder,
@@ -245,6 +315,8 @@ def evaluate_sampling_results(
         has_variance_head,
         fine_tune_eval=False,
         single_shot_value=None,
+        compute_encoding_abs_diff=False,
+        noiseless_encodings=None,
 ):
     """
     This function evaluates the sampling results of the model on the given dataloader. Specifically,
@@ -267,6 +339,8 @@ def evaluate_sampling_results(
         has_variance_head=has_variance_head,
         fine_tune_eval=fine_tune_eval,
         single_shot_value=single_shot_value,
+        compute_encoding_abs_diff=compute_encoding_abs_diff,
+        noiseless_encodings=noiseless_encodings,
     )
 
     sorted_shots = stats["sorted_shots"]
@@ -298,7 +372,35 @@ def evaluate_sampling_results(
     axes[0].set_xticks(sorted_shots)
     axes[0].set_xticklabels([str(int(s)) for s in sorted_shots])
     axes[0].grid(True, alpha=0.3)
-    axes[0].legend(loc="best")
+    encoding_noise_ax = None
+    if "mean_encoding_abs_diff" in stats:
+        mean_encoding_abs_diff = stats["mean_encoding_abs_diff"]
+        std_encoding_abs_diff = stats["std_encoding_abs_diff"]
+        encoding_noise_ax = axes[0].twinx()
+        encoding_noise_ax.plot(
+            sorted_shots,
+            mean_encoding_abs_diff,
+            '--s',
+            linewidth=2,
+            color='tab:red',
+            label='mean(|sampled EV - noiseless EV|)',
+        )
+        encoding_noise_ax.fill_between(
+            sorted_shots,
+            mean_encoding_abs_diff - std_encoding_abs_diff,
+            mean_encoding_abs_diff + std_encoding_abs_diff,
+            alpha=0.2,
+            color='tab:red',
+        )
+        encoding_noise_ax.set_ylabel("Mean absolute encoding diff", color='tab:red')
+        encoding_noise_ax.tick_params(axis='y', labelcolor='tab:red')
+
+    handles0, labels0 = axes[0].get_legend_handles_labels()
+    if encoding_noise_ax is not None:
+        handles1, labels1 = encoding_noise_ax.get_legend_handles_labels()
+        axes[0].legend(handles0 + handles1, labels0 + labels1, loc="best")
+    else:
+        axes[0].legend(loc="best")
 
     if has_variance_head:
         axes[1].plot(sorted_shots, mean_std, marker='o', linewidth=2, color='tab:orange')
@@ -328,11 +430,15 @@ def evaluate_model_by_shot(
         has_variance_head,
         fine_tune_eval=False,
         single_shot_value=None,
+        compute_encoding_abs_diff=False,
+        noiseless_encodings=None,
 ):
     """Compute per-shot MSE statistics (and predicted std stats when available)."""
     # Keep per-shot metrics so we can average across all examples at each shot count.
     mse_by_shots = {}
     std_by_shots = {} if has_variance_head else None
+    encoding_abs_diff_by_shots = {} if compute_encoding_abs_diff else None
+    warned_overlay_unavailable = False
 
     model.eval()
     if fine_tune_eval:
@@ -360,15 +466,64 @@ def evaluate_model_by_shot(
             else:
                 mse = torch.mean((mean - target) ** 2, dim=1).cpu().numpy()
 
+            batch_start_idx = num_seen
             num_shots = _resolve_batch_shots(
                 pp=pp,
-                batch_start_idx=num_seen,
+                batch_start_idx=batch_start_idx,
                 batch_size=pp.shape[0],
                 shot_values=shot_values,
                 include_shot_feature=include_shot_feature,
                 single_shot_value=single_shot_value,
                 dataset=dataloader.dataset,
             )
+            encoding_abs_diff = None
+            if encoding_abs_diff_by_shots is not None:
+                dataset = dataloader.dataset
+                required_attrs = ("num_samples", "cluster_map", "prev_time_steps",
+                                  "base_feature_dim")
+                if not all(hasattr(dataset, attr) for attr in required_attrs):
+                    if not warned_overlay_unavailable:
+                        print(
+                            "Encoding-noise overlay disabled: dataset does not expose "
+                            "num_samples/cluster_map/prev_time_steps/base_feature_dim."
+                        )
+                        warned_overlay_unavailable = True
+                    encoding_abs_diff_by_shots = None
+                elif noiseless_encodings is None:
+                    if not warned_overlay_unavailable:
+                        print(
+                            "Encoding-noise overlay disabled: noiseless encodings were not loaded."
+                        )
+                        warned_overlay_unavailable = True
+                    encoding_abs_diff_by_shots = None
+                else:
+                    base_feature_dim = int(dataset.base_feature_dim)
+                    pp_base = pp[:, :, :base_feature_dim].detach().cpu().numpy().astype(
+                        np.float64, copy=False
+                    )
+                    batch_size = int(pp.shape[0])
+                    expanded_indices = np.arange(
+                        batch_start_idx, batch_start_idx + batch_size, dtype=np.int64
+                    )
+                    original_sample_indices = expanded_indices % int(dataset.num_samples)
+                    prev_time_steps = int(dataset.prev_time_steps)
+                    if pp_base.shape[1] != prev_time_steps:
+                        raise ValueError(
+                            f"Sequence length mismatch: pp has {pp_base.shape[1]} timesteps, "
+                            f"dataset expects prev_time_steps={prev_time_steps}."
+                        )
+                    encoding_abs_diff = np.empty((batch_size,), dtype=np.float64)
+                    for local_i, sample_idx in enumerate(original_sample_indices):
+                        start = 50 * (int(sample_idx) + 1) - prev_time_steps
+                        end = 50 * (int(sample_idx) + 1)
+                        cluster_indices = np.asarray(dataset.cluster_map[start:end], dtype=np.int64)
+                        noiseless_pp = np.asarray(
+                            noiseless_encodings[cluster_indices, :base_feature_dim],
+                            dtype=np.float64
+                        )
+                        encoding_abs_diff[local_i] = float(
+                            np.mean(np.abs(pp_base[local_i] - noiseless_pp))
+                        )
             num_seen += pp.shape[0]
 
             if has_variance_head:
@@ -376,11 +531,15 @@ def evaluate_model_by_shot(
             else:
                 iterator = ((s, m, None) for s, m in zip(num_shots, mse))
 
-            for shots_i, mse_i, std_i in iterator:
+            for sample_i, (shots_i, mse_i, std_i) in enumerate(iterator):
                 shots_i = int(shots_i)
                 mse_by_shots.setdefault(shots_i, []).append(float(mse_i))
                 if has_variance_head:
                     std_by_shots.setdefault(shots_i, []).append(float(std_i))
+                if encoding_abs_diff_by_shots is not None and encoding_abs_diff is not None:
+                    encoding_abs_diff_by_shots.setdefault(shots_i, []).append(
+                        float(encoding_abs_diff[sample_i])
+                    )
 
     if not mse_by_shots:
         raise RuntimeError("No samples found in dataloader.")
@@ -397,6 +556,13 @@ def evaluate_model_by_shot(
     if has_variance_head:
         result["mean_pred_std"] = np.array([np.mean(std_by_shots[s]) for s in sorted_shots])
         result["std_pred_std"] = np.array([np.std(std_by_shots[s]) for s in sorted_shots])
+    if encoding_abs_diff_by_shots is not None:
+        result["mean_encoding_abs_diff"] = np.array(
+            [np.mean(encoding_abs_diff_by_shots[s]) for s in sorted_shots]
+        )
+        result["std_encoding_abs_diff"] = np.array(
+            [np.std(encoding_abs_diff_by_shots[s]) for s in sorted_shots]
+        )
     return result
 
 
@@ -410,12 +576,15 @@ def evaluate_multiple_models_sampling_results(
         fine_tune_eval=False,
         single_shot_value=None,
         save_plot_data_path=None,
+        compute_encoding_abs_diff=False,
+        noiseless_encodings=None,
 ):
     """
     Evaluate multiple models and overlay MSE error-bar curves on one plot.
     """
     os.makedirs("evaluation_results", exist_ok=True)
     model_curves = []
+    encoding_noise_overlay = None
 
     for model, autoencoder, label in models_with_labels:
         stats = evaluate_model_by_shot(
@@ -427,6 +596,8 @@ def evaluate_multiple_models_sampling_results(
             has_variance_head=has_variance_head,
             fine_tune_eval=fine_tune_eval,
             single_shot_value=single_shot_value,
+            compute_encoding_abs_diff=compute_encoding_abs_diff,
+            noiseless_encodings=noiseless_encodings,
         )
         curve_row = {
             "label": str(label),
@@ -438,11 +609,18 @@ def evaluate_multiple_models_sampling_results(
             curve_row["mean_pred_std"] = [float(v) for v in stats["mean_pred_std"]]
             curve_row["std_pred_std"] = [float(v) for v in stats["std_pred_std"]]
         model_curves.append(curve_row)
+        if "mean_encoding_abs_diff" in stats and encoding_noise_overlay is None:
+            encoding_noise_overlay = {
+                "sorted_shots": [int(s) for s in stats["sorted_shots"]],
+                "mean_encoding_abs_diff": [float(v) for v in stats["mean_encoding_abs_diff"]],
+                "std_encoding_abs_diff": [float(v) for v in stats["std_encoding_abs_diff"]],
+            }
 
     _plot_multiple_model_curves(
         model_curves=model_curves,
         name=name,
         shot_values=shot_values,
+        encoding_noise_overlay=encoding_noise_overlay,
     )
 
     if save_plot_data_path is not None:
@@ -454,10 +632,11 @@ def evaluate_multiple_models_sampling_results(
             include_shot_feature=bool(include_shot_feature),
             fine_tune_eval=bool(fine_tune_eval),
             model_curves=model_curves,
+            encoding_noise_overlay=encoding_noise_overlay,
         )
 
 
-def _plot_multiple_model_curves(model_curves, name, shot_values):
+def _plot_multiple_model_curves(model_curves, name, shot_values, encoding_noise_overlay=None):
     os.makedirs("evaluation_results", exist_ok=True)
     fig, ax = plt.subplots(1, 1, figsize=(8, 6), sharex=True)
     for curve in model_curves:
@@ -478,7 +657,50 @@ def _plot_multiple_model_curves(model_curves, name, shot_values):
     ax.set_xticklabels([str(int(s)) for s in all_shots])
     ax.tick_params(axis='both', which='major', labelsize=12)
     ax.grid(True, alpha=0.3)
+    encoding_noise_ax = None
+    if encoding_noise_overlay is not None:
+        overlay_shots = np.asarray(
+            encoding_noise_overlay.get("sorted_shots", []), dtype=np.int64
+        )
+        overlay_mean = np.asarray(
+            encoding_noise_overlay.get("mean_encoding_abs_diff", []), dtype=np.float64
+        )
+        overlay_std = np.asarray(
+            encoding_noise_overlay.get("std_encoding_abs_diff", []), dtype=np.float64
+        )
+        if overlay_shots.size > 0 and overlay_mean.size == overlay_shots.size:
+            encoding_noise_ax = ax.twinx()
+            encoding_noise_ax.plot(
+                overlay_shots,
+                overlay_mean,
+                '--s',
+                linewidth=2,
+                color='tab:red',
+                label='mean(|sampled EV - noiseless EV|)',
+            )
+            if overlay_std.size == overlay_shots.size:
+                encoding_noise_ax.fill_between(
+                    overlay_shots,
+                    overlay_mean - overlay_std,
+                    overlay_mean + overlay_std,
+                    alpha=0.2,
+                    color='tab:red',
+                )
+            encoding_noise_ax.set_ylabel("Mean absolute encoding diff", color='tab:red',
+                                         fontsize=14)
+            encoding_noise_ax.tick_params(axis='y', labelsize=12, labelcolor='tab:red')
+
+    handles0, labels0 = ax.get_legend_handles_labels()
+    if encoding_noise_ax is not None:
+        handles1, labels1 = encoding_noise_ax.get_legend_handles_labels()
+        legend_handles = handles0 + handles1
+        legend_labels = labels0 + labels1
+    else:
+        legend_handles = handles0
+        legend_labels = labels0
     ax.legend(
+        legend_handles,
+        legend_labels,
         title="Training Measurement Shots",
         loc="best",
         fontsize=12,
@@ -498,9 +720,10 @@ def _save_multi_model_plot_data(
         include_shot_feature,
         fine_tune_eval,
         model_curves,
+        encoding_noise_overlay=None,
 ):
     payload = {
-        "version": 1,
+        "version": 2,
         "created_at_utc": datetime.now(timezone.utc).isoformat(),
         "plot_type": "multi_model_mse_vs_shots",
         "eval_name": str(eval_name),
@@ -509,6 +732,7 @@ def _save_multi_model_plot_data(
         "include_shot_feature": bool(include_shot_feature),
         "fine_tune_eval": bool(fine_tune_eval),
         "model_curves": model_curves,
+        "encoding_noise_overlay": encoding_noise_overlay,
     }
     output_path = Path(save_plot_data_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -703,6 +927,20 @@ def _build_arg_parser():
         default=None,
         help="Optional output name prefix; defaults to <eval-name>.",
     )
+    parser.add_argument(
+        "--noiseless-encodings-location",
+        type=str,
+        default="process_parameters/kmeans/encoded_50000clusters_mb_iso10.npy",
+        help=(
+            "Path to noiseless cluster encodings (num_clusters x 3*num_qubits) used as the "
+            "baseline for encoding-noise overlay."
+        ),
+    )
+    parser.add_argument(
+        "--disable-encoding-noise-overlay",
+        action="store_true",
+        help="Disable overlay of mean absolute encoding difference vs noiseless baseline.",
+    )
     return parser
 
 
@@ -713,10 +951,48 @@ if __name__ == '__main__':
         payload = _load_multi_model_plot_data(args.load_plot_data_path)
         plot_name = args.eval_name if args.eval_name else payload.get("eval_name",
                                                                       "sampling_evaluation")
+        recomputed_overlay = None
+        if not bool(args.disable_encoding_noise_overlay):
+            if args.multishot_ev_metadata_location is None:
+                raise ValueError(
+                    "--multishot-ev-metadata-location is required with --load-plot-data-path "
+                    "to recompute encoding-noise overlay."
+                )
+
+            payload_shots = [int(s) for s in payload.get("shot_values", [])]
+            if args.shot_values:
+                overlay_shots = [int(s) for s in args.shot_values]
+            else:
+                overlay_shots = payload_shots
+            if not overlay_shots:
+                raise ValueError(
+                    "Cannot recompute encoding-noise overlay because no shot values are available."
+                )
+
+            overlay_dataset = KMeansMultiShotMeltpoolDataset(
+                shot_values=overlay_shots,
+                target_latent_vectors_location=args.target_latent_vectors_location,
+                index_location=args.index_location,
+                cluster_map_location=args.cluster_map_location,
+                precomputed_cluster_ev_metadata_location=args.multishot_ev_metadata_location,
+                precomputed_cluster_ev_data_location=args.multishot_ev_data_location,
+                include_shot_feature=False,
+                target_image=False,
+                prev_time_steps=args.prev_time_steps,
+                num_qubits=args.num_qubits,
+                num_clusters=args.num_clusters,
+            )
+            noiseless_encodings = np.load(args.noiseless_encodings_location, mmap_mode="r")
+            recomputed_overlay = _compute_encoding_noise_overlay_from_dataset(
+                dataset=overlay_dataset,
+                noiseless_encodings=noiseless_encodings,
+            )
+
         _plot_multiple_model_curves(
             model_curves=payload["model_curves"],
             name=plot_name,
             shot_values=payload["shot_values"],
+            encoding_noise_overlay=recomputed_overlay,
         )
         raise SystemExit(0)
 
@@ -782,6 +1058,33 @@ if __name__ == '__main__':
     #     num_qubits=11,
     #     num_clusters=args.num_clusters
     # )
+
+    compute_encoding_abs_diff = (not bool(args.disable_encoding_noise_overlay)) and (
+        not bool(args.run_pfi)
+    )
+    noiseless_encodings = None
+    if compute_encoding_abs_diff:
+        noiseless_encodings = np.load(args.noiseless_encodings_location, mmap_mode="r")
+        if noiseless_encodings.ndim != 2:
+            raise ValueError(
+                f"Noiseless encodings must be 2D, got shape {tuple(noiseless_encodings.shape)}."
+            )
+        expected_feature_dim = int(
+            getattr(dataset, "base_feature_dim", noiseless_encodings.shape[1]))
+        if noiseless_encodings.shape[1] < expected_feature_dim:
+            raise ValueError(
+                "Noiseless encoding feature dimension is too small: "
+                f"got {noiseless_encodings.shape[1]}, expected at least {expected_feature_dim}."
+            )
+        if noiseless_encodings.shape[0] < int(args.num_clusters):
+            raise ValueError(
+                "Noiseless encoding cluster count is too small: "
+                f"got {noiseless_encodings.shape[0]}, expected at least {int(args.num_clusters)}."
+            )
+        print(
+            "Encoding-noise overlay enabled with noiseless baseline: "
+            f"{Path(args.noiseless_encodings_location).resolve()}"
+        )
 
     dataloader = DataLoader(dataset, batch_size=args.batch_size, shuffle=False)
     shot_values = [int(s) for s in args.shot_values]
@@ -857,6 +1160,8 @@ if __name__ == '__main__':
             fine_tune_eval=bool(args.fine_tune_eval),
             autoencoder=models_with_labels[0][1],
             single_shot_value=args.single_shot_value,
+            compute_encoding_abs_diff=compute_encoding_abs_diff,
+            noiseless_encodings=noiseless_encodings,
         )
     else:
         resolved_save_path = args.save_plot_data_path
@@ -872,4 +1177,6 @@ if __name__ == '__main__':
             fine_tune_eval=bool(args.fine_tune_eval),
             single_shot_value=args.single_shot_value,
             save_plot_data_path=resolved_save_path,
+            compute_encoding_abs_diff=compute_encoding_abs_diff,
+            noiseless_encodings=noiseless_encodings,
         )
