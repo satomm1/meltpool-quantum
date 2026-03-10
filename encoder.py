@@ -11,6 +11,7 @@ import numpy as np
 import os
 import pickle
 import json
+from datetime import datetime, timezone
 
 from utils import compute_expectation_value
 
@@ -812,6 +813,9 @@ class QuantumComputerProcessParameterEncoder(SamplerProcessParameterEncoder):
                          processed_data_directory)
         self.fake = fake  # Flag to indicate whether to use a fake backend for testing purposes
         self.save_dir = save_directory  # Directory for saving results from the quantum device
+        self.api_key_file = api_key_file
+        self.api_key_name = os.path.splitext(os.path.basename(api_key_file))[0]
+        self.default_num_shots = None
 
         self.service = None
         self.backend = None  # The backend for running the circuit on a real quantum device
@@ -886,6 +890,7 @@ class QuantumComputerProcessParameterEncoder(SamplerProcessParameterEncoder):
         self.pm = generate_preset_pass_manager(backend=self.backend, optimization_level=3)
 
         # SamplerV2 Settings
+        self.default_num_shots = num_shots
         twirling_options = TwirlingOptions(enable_gates=True)
         sampler_options = SamplerOptions(default_shots=num_shots, twirling=twirling_options)
         self.sampler = Sampler(mode=self.backend, options=sampler_options)
@@ -960,9 +965,11 @@ class QuantumComputerProcessParameterEncoder(SamplerProcessParameterEncoder):
         if shots is not None:
             # Override the default number of shots if specified in the method call
             job = self.sampler.run(pub_list, shots=shots)
+            shots_used = shots
         else:
             job = self.sampler.run(
                 pub_list)  # Use the default number of shots specified in the Sampler options
+            shots_used = self.default_num_shots
         print("Job ID:", job.job_id())
         job_result = job.result()
 
@@ -971,11 +978,18 @@ class QuantumComputerProcessParameterEncoder(SamplerProcessParameterEncoder):
 
         if True:  # not self.fake:
             # Don't save if using fake backend
-            self._save_results(encoding_results, params_to_encode,
-                               job.job_id())  # Save the results to a file for future reference
+            self._save_results(
+                encoding_results,
+                params_to_encode,
+                job.job_id(),
+                datetime.now(timezone.utc).isoformat(),
+                self.backend.name,
+                shots_used
+            )  # Save the results to a file for future reference
         return encoding_results
 
-    def _save_results(self, results_to_save, params_to_save, job_id):
+    def _save_results(self, results_to_save, params_to_save, job_id, job_timestamp_utc,
+                      backend_name, num_shots):
         """
         Save results to a file for future reference. This includes the raw counts for each
         observable for each set of parameters, which can be used to compute the expectation
@@ -988,6 +1002,10 @@ class QuantumComputerProcessParameterEncoder(SamplerProcessParameterEncoder):
                             characteristics of the quantum device.
             job_id: The ID of the job that was run on the quantum device, which can be used for
                         tracking and reference purposes. The save file will be named with the job ID
+            job_timestamp_utc: ISO-8601 UTC timestamp string indicating when the job metadata was
+                        saved after completion.
+            backend_name: Name of the backend used to run the job.
+            num_shots: Number of shots used for the job.
         Returns:
             None
         """
@@ -1001,7 +1019,11 @@ class QuantumComputerProcessParameterEncoder(SamplerProcessParameterEncoder):
         with open(save_path, 'w') as f:
             json.dump({
                 'parameters': params_to_save,
-                'results': results_to_save
+                'results': results_to_save,
+                'job_time_utc': job_timestamp_utc,
+                'api_key_name': self.api_key_name,
+                'backend_name': backend_name,
+                'num_shots': num_shots
             }, f, indent=4)
 
 
