@@ -5,9 +5,9 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 
-TITLE_FONT_SIZE = 16
-AXIS_LABEL_FONT_SIZE = 14
-TICK_FONT_SIZE = 12
+TITLE_FONT_SIZE = 20
+AXIS_LABEL_FONT_SIZE = 18
+TICK_FONT_SIZE = 14
 SUBPLOT_TITLE_FONT_SIZE = 12
 
 
@@ -161,10 +161,11 @@ def _plot_hist_per_observable(matrix: np.ndarray, labels: list, bins: int, outpu
         ax.set_ylabel("Count", fontsize=AXIS_LABEL_FONT_SIZE)
         ax.tick_params(axis="both", which="major", labelsize=TICK_FONT_SIZE)
         ax.set_xlim(-1.0, 1.0)
+        ax.set_ylim(0, 12000)
         ax.grid(True, alpha=0.3)
         out_path = output_dir / f"{prefix}_{label}.png"
         fig.tight_layout()
-        fig.savefig(out_path, dpi=300)
+        fig.savefig(out_path, dpi=600)
         plt.close(fig)
 
 
