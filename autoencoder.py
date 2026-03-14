@@ -10,7 +10,7 @@ import pickle
 import tqdm
 
 from utils import save_model, load_model
-from datasets import MeltpoolDataset
+from torch_meltpool_datasets import AutoencoderMeltpoolDataset
 
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
@@ -299,8 +299,8 @@ if __name__ == "__main__":
         transforms.ToTensor()
     ])
 
-    meltpool_data = MeltpoolDataset(meltpool_dir="../processed_images",
-                                    image_transform=meltpool_transforms_ae)
+    meltpool_data = AutoencoderMeltpoolDataset(meltpool_dir="../processed_images",
+                                               image_transform=meltpool_transforms_ae)
 
     model = ConvAutoencoder(in_channels=1, latent_dim=512)
     model.initialize_weights_randomly()
