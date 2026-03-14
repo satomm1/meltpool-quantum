@@ -1,87 +1,109 @@
-# meltpool-quantum
+# LPBF Melt Pool Prediction with Quantum Encoding
 
-- Encodes LPBF process parameters using quantum circuits.
-- Uses quantum encoded process parameters with classical machine learning to predict melt pool shapes.
-- Tests on a small dataset that uses a real quantum computer for inference.
+This project predicts melt pool behavior from LPBF process parameters using a hybrid workflow:
+classical representation learning + quantum encoding + neural network regression.
 
-## Prerequisites
+This README highlights the pieces that were actually used in experiments.
 
-- Python 3.8 or higher
-- An IBM Quantum account (free at https://quantum.ibm.com/)
+## What was used
 
-## Installation
+- **Autoencoder + autoencoder training** to learn compact latent representations of process
+  parameters.
+- **Quantum encoder + k-means clustering** to encode cluster centers instead of every raw sample.
+- **Cluster selection for real hardware** to run only selected clusters on a real quantum computer.
+- **Neural network training** on encoded features for melt pool prediction.
+- **Training with different shot counts** to study prediction quality vs. sampling budget.
+- **Feature-importance analysis** to identify which inputs matter most for model behavior.
 
-1. Clone this repository:
+## Setup
+
+### Prerequisites
+
+- Python 3.8+
+- IBM Quantum account (for real-hardware runs): https://quantum.ibm.com/
+
+### Installation
+
 ```bash
 git clone https://github.com/satomm1/meltpool-quantum.git
 cd meltpool-quantum
-```
-
-2. Install the required dependencies:
-```bash
 pip install -r requirements.txt
 ```
 
-3. Set up your IBM Quantum account:
-   - Sign up for a free account at https://quantum.ibm.com/
-   - Get your API token from the account settings
-   - Save your account credentials:
-   ```python
-   from qiskit_ibm_runtime import QiskitRuntimeService
-   QiskitRuntimeService.save_account(token='YOUR_TOKEN_HERE')
-   ```
+### IBM Quantum credentials (only for real-QC steps)
 
-## Getting Started
+```python
+from qiskit_ibm_runtime import QiskitRuntimeService
 
-### Running the Basic Example
-
-The `quantum_hello_world.py` file contains a simple example that creates a Bell state (entangled quantum state) and runs it on a simulator:
-
-```bash
-python quantum_hello_world.py
+QiskitRuntimeService.save_account(token="YOUR_TOKEN_HERE")
 ```
 
-This will:
-1. Create a quantum circuit that generates a quantum state.
-2. Run the circuit on a local simulator/fake backend/real quantum hardware (if enabled).
-3. Display the measurement results
+## Core workflow
 
-Make sure you have saved your IBM Quantum account credentials first!
+### 1) Preprocess Melt Pool Data
 
-## Quantum Encoding
+- 'process_pp_files.py' preprocesses raw process parameter files into a format suitable for
+  training.
+- 'process_images.py' preprocesses melt pool images for use as prediction targets.
 
-`encoder.py`:
-- Implements quantum encoding for LPBF process parameters (using Qiskit).
-- Exposes a `SimulatorProcessParameterEncoder` class that encodes process parameters with a 
-simulator
-- Exposes a `QuantumComputerProcessParameterEncoder` class that encodes process parameters and runs 
-on real quantum hardware.
+### 2) Train the autoencoder
 
-`encode_pps.py`:
-- Encode process parameters using the quantum simulator and saves the encoded data to a file.
+- `autoencoder.py` contains the autoencoder model used to compress process-parameter space.
+- Use your training pipeline to produce latent embeddings that feed downstream clustering/encoding.
 
-`k_means.py`:
-- Implements a simple k-means clustering algorithm to cluster the classical process parameters
-- Finds the cluster centers and encodes these using the quantum encoder
-- Creates a map that maps process parameters to their corresponding cluster centers and quantum 
-encodings
+### 3) Cluster latent/process-parameter space and quantum-encode clusters
 
-`torch_meltpool_datasets.py`:
-- Defines the PyTorch datasets for melt pool prediction, which can be used for training machine 
-learning models.
+- `encoder.py` provides simulator and real-quantum-computer encoders.
+- `encode_pps.py` encodes all process parameters using Estimator primitive
+- `k_means.py` performs clustering, computes cluster centers, and encodes cluster centers using
+  quantum simulator.
+- `select_cluster_centers.py` selects cluster centers to be encoded and reused (only needed for
+  real quantum encodings).
+- `encode_selected_clusters_quantum.py` runs encoding only for selected clusters on real hardware.
+- `precompute_multishot_cluster_expectations.py` and `precompute_sampled_expectations.py`
+  and `precompute_real_qc_cluster_expectations.py` support multishot expectation generation.
+- `build_real_qc_training_subset.py` builds training subsets based on real-QC cluster encodings.
 
-`meltpool_predictor.py`:
-- Implements a simple machine learning model that takes quantum encoded process parameters as input
-and predicts melt pool shapes.
-- Can use LSTM or Fully Connected layers.
-- Can also use classical encoded process parameters for comparison.
+### 4) Train neural predictors
 
-`utils.py`:
-- Contains utility functions for data loading, preprocessing, and visualization.
+- `meltpool_predictor.py` defines classical neural network prediction models and a training loop
+  for learning neural network parameters.
+- `torch_meltpool_datasets.py` provides melt pool dataset utilities.
 
+### 5) Train/evaluate across different shot budgets
 
-## Melt Pool Prediction
+- `train_single_shot_models.py` trains models using simulator and different numbers of
+  measurement shots.
+- `analyze_shot_sampling_std.py` and `evaluate_sampling_results.py` analyze shot-dependent
+  performance and uncertainty.
 
+### 6) Analyze important features
+
+- `eval_all.py` evaluates the simulated, classical, and real-QC results for MSE, PSNR, and SSIM
+- `evaluate_sampling_results.py` used to evaluate models that use different numbers of
+  measurement shots and compares the results
+- `compute_classical_pp.py` and plotting/inspection utilities help compare classical parameters vs.
+  encoded representations.
+- 'plot_cluster_obervable_histograms.py' visualizes the distribution of cluster observable
+  expectation values
+
+## Useful scripts (at a glance)
+
+- `autoencoder.py` - autoencoder definition for representation learning.
+- `encoder.py` - simulator and real-hardware quantum encoding backends.
+- `k_means.py` - clustering + cluster-center workflow.
+- `select_cluster_centers.py` - choose representative clusters for QC encoding.
+- `encode_selected_clusters_quantum.py` - encode selected clusters on real quantum hardware.
+- `train_single_shot_models.py` - model training per shot count.
+- `train_shot_conditioned_model.py` - shot-conditioned training.
+- `evaluate_sampling_results.py` - aggregated evaluation/analysis (including feature importance
+  workflows).
+
+## Notes
+
+- Real quantum hardware runs are optional; simulator-based paths are supported for local development
+  and testing.
+- The project includes additional utility scripts for preprocessing, diagnostics, and visualization.
 
 ## License
 
