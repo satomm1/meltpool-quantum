@@ -1,5 +1,14 @@
 # LPBF Melt Pool Prediction with Quantum Encoding
 
+This is the code repository for the paper:
+
+> **A Hybrid Quantum-Classical Approach for Melt Pool Prediction in Laser Powder Bed Fusion**
+>
+> Presented at ASME 2026 IDETC/CIE in Houston, TX
+
+**Authors:** Matthew M. Sato and Kincho H. Law  
+Engineering Informatics Group, Stanford University
+
 This project predicts melt pool behavior from LPBF process parameters using a hybrid workflow:
 classical representation learning + quantum encoding + neural network regression.
 
